@@ -185,7 +185,43 @@
     return out;
   }
 
-  const api = { normalizeArabic, parseAreas, guessArea, searchAreas, resolveProvince };
+  /** Black Horse governorates in a friendly order (Cairo / Giza / outskirts / Alex first). */
+  function governorates(parsed) {
+    const seen = new Map();
+    for (const a of parsed) if (a.gov && !seen.has(a.nGov)) seen.set(a.nGov, a.gov.trim());
+    const first = ['القاهره', 'الجيزه', OUTSKIRTS, 'الاسكندريه'];
+    const list = [...seen.entries()];
+    list.sort((x, y) => {
+      const ix = first.indexOf(x[0]);
+      const iy = first.indexOf(y[0]);
+      if (ix !== -1 || iy !== -1) return (ix === -1 ? 99 : ix) - (iy === -1 ? 99 : iy);
+      return x[1].localeCompare(y[1], 'ar');
+    });
+    return list.map(([, g]) => g);
+  }
+
+  /**
+   * Shipping price for an address: find its Black Horse governorate (from the area guess when it
+   * found a real match — so 6 October / Zayed / New Cairo land in the outskirts price — otherwise
+   * from the province), then look it up in rates { governorate: price }.
+   * Returns { gov, price } — price is null when that governorate has no price set.
+   */
+  function shippingFor(parsed, rates, addr = {}) {
+    const byNorm = new Map(Object.entries(rates || {}).map(([g, p]) => [normalizeArabic(g), p]));
+    let gov = '';
+    const g = guessArea(parsed, addr);
+    if (g.area && g.score > 1) gov = parsed.find((a) => a.full === g.area).gov.trim();
+    if (!gov) {
+      const nProv = resolveProvince(addr.province, addr.provinceCode);
+      const hit = parsed.find((a) => a.nGov === nProv);
+      if (hit) gov = hit.gov.trim();
+    }
+    if (!gov) return { gov: '', price: null };
+    const price = byNorm.get(normalizeArabic(gov));
+    return { gov, price: price == null ? null : Number(price) };
+  }
+
+  const api = { normalizeArabic, parseAreas, guessArea, searchAreas, resolveProvince, governorates, shippingFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SatrAreas = api;
 })(typeof window !== 'undefined' ? window : globalThis);

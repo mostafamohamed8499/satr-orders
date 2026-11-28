@@ -80,7 +80,7 @@
             <label>المحافظة<select id="ncProvince"></select></label>
           </div>
           <div class="row2">
-            <label>سعر الشحن<input id="ncShipping" type="number" min="0" /></label>
+            <label>سعر الشحن<input id="ncShipping" type="number" min="0" /><span class="fieldnote" id="ncShipHint"></span></label>
             <label>عربون مدفوع (اختياري)<input id="ncDeposit" type="number" min="0" placeholder="0" /></label>
           </div>
           <label>ملاحظة<input id="ncNote" /></label>
@@ -157,6 +157,12 @@
             <button id="sTest">اختبار الاتصال</button>
             <button id="sSoundTest" class="ghost">تجربة الصوت</button>
           </div>
+        </div>
+        <div class="card">
+          <h3>أسعار الشحن (بلاك هورس)</h3>
+          <p class="hint top">لما تختاري المحافظة في أوردر الرسايل، سعرها بيتحط في الشحن لوحده. أكتوبر وزايد والتجمع والعبور والشروق بيتحسبوا على «اطراف القاهرة و الجيزة». لو المحافظة ملهاش سعر هنا، بيتحط سعر الشحن الافتراضي. لو بلاك هورس غيّروا الأسعار، عدّليها هنا ودوسي حفظ.</p>
+          <div class="rates" id="sRates"></div>
+          <div class="actions"><button id="sRatesSave" class="primary">حفظ الأسعار</button></div>
         </div>
         <div class="card">
           <h3>التشغيل في الخلفية</h3>

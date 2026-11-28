@@ -170,6 +170,30 @@ const rawOrder = (over = {}) => ({
     assert.ok(r1.every((a) => AREAS.includes(a)));
   });
 
+  console.log('\nShipping price by governorate');
+  const RATES = { 'القاهرة': 60, 'الجيزة': 60, 'اطراف القاهرة و الجيزة': 70, 'الاسكندرية': 75 };
+  await test('governorate list comes from AreasView, Cairo / Giza / outskirts / Alex first', () => {
+    const g = A.governorates(P);
+    assert.deepStrictEqual(g.slice(0, 4), ['القاهرة', 'الجيزة', 'اطراف القاهرة و الجيزة', 'الاسكندرية']);
+    assert.strictEqual(new Set(g).size, g.length);
+    assert.ok(g.includes('بورسعيد'), 'trimmed names (template has an extra space)');
+  });
+  await test('price follows the province; outskirts cities get the outskirts price', () => {
+    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'C', city: 'مدينة نصر' }), { gov: 'القاهرة', price: 60 });
+    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'GZ', city: 'الشيخ زايد' }), { gov: 'اطراف القاهرة و الجيزة', price: 70 });
+    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'C', city: 'التجمع الخامس' }), { gov: 'اطراف القاهرة و الجيزة', price: 70 });
+    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'ALX', city: '' }), { gov: 'الاسكندرية', price: 75 });
+    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'GZ', city: '' }), { gov: 'الجيزة', price: 60 });
+  });
+  await test('no price for a governorate → null (form falls back to the default price)', () => {
+    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'SHG', city: 'سوهاج' }), { gov: 'سوهاج', price: null });
+    assert.deepStrictEqual(A.shippingFor(P, {}, { provinceCode: 'C' }), { gov: 'القاهرة', price: null });
+  });
+  await test('rate keys match with any alef / taa marbuta spelling', () => {
+    assert.strictEqual(A.shippingFor(P, { 'القاهره': 55 }, { provinceCode: 'C' }).price, 55);
+    assert.strictEqual(A.shippingFor(P, { 'الاسكندريه': 80 }, { provinceCode: 'ALX' }).price, 80);
+  });
+
   console.log('\nOrders');
   const order = normalizeOrder(rawOrder());
   await test('normalizeOrder flattens Shopify data', () => {

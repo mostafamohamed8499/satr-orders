@@ -547,11 +547,37 @@ function renderTotals() {
     العربون المطلوب <b>${esc(S.money(dep))}</b>`;
 }
 
+// Shipping follows the governorate (Black Horse price list in Settings). A price typed by hand
+// stays until the governorate changes again.
+function autoShipping({ force = false } = {}) {
+  if (state.shipManual && !force) return;
+  const code = $('#ncProvince').value;
+  const r = A.shippingFor(state.parsedAreas, state.settings.shippingRates || {}, {
+    provinceCode: code,
+    province: (PROVINCES.find(([c]) => c === code) || [])[1] || '',
+    city: $('#ncCity').value,
+    address: $('#ncAddress').value,
+  });
+  const hint = $('#ncShipHint');
+  if (r.price != null) {
+    $('#ncShipping').value = r.price;
+    hint.textContent = `سعر بلاك هورس لـ ${r.gov}`;
+    hint.classList.remove('warn');
+  } else {
+    $('#ncShipping').value = state.settings.defaultShipping ?? '';
+    hint.textContent = r.gov ? `مفيش سعر لـ ${r.gov} في الإعدادات — اتحط السعر الافتراضي` : 'اتحط السعر الافتراضي';
+    hint.classList.add('warn');
+  }
+  state.shipManual = false;
+  renderTotals();
+}
+
 function resetForm() {
   state.lines = [];
   for (const id of ['ncName', 'ncPhone', 'ncAddress', 'ncCity', 'ncDeposit', 'ncNote']) $('#' + id).value = '';
-  $('#ncShipping').value = state.settings.defaultShipping ?? '';
+  state.shipManual = false;
   renderLines();
+  autoShipping({ force: true });
 }
 
 async function createOrder(btn) {
@@ -596,8 +622,35 @@ function fillSettings() {
   $('#sPayment').value = s.paymentNumber || '';
   $('#sBhNotes').value = s.bhNotes || '';
   $('#sSound').checked = !!s.sound;
+  renderRates();
   loadLoginItem();
   toggleAuthFields();
+}
+
+function renderRates() {
+  const rates = state.settings.shippingRates || {};
+  const byNorm = new Map(Object.entries(rates).map(([g, p]) => [A.normalizeArabic(g), p]));
+  $('#sRates').innerHTML = A.governorates(state.parsedAreas)
+    .map((g) => {
+      const v = byNorm.get(A.normalizeArabic(g));
+      return `<label>${esc(g)}<input type="number" min="0" step="1" data-gov="${esc(g)}" value="${v == null ? '' : v}" placeholder="—"></label>`;
+    })
+    .join('');
+}
+
+async function saveRates(btn) {
+  const rates = {};
+  for (const inp of $$('#sRates input')) {
+    if (inp.value.trim() === '') continue;
+    const n = Number(inp.value);
+    if (!Number.isFinite(n) || n < 0) return toast(`سعر ${inp.dataset.gov} غلط`, 'err');
+    rates[inp.dataset.gov] = n;
+  }
+  await busy(btn, async () => {
+    state.settings = await api('saveSettings', { shippingRates: rates });
+    renderRates();
+    toast(`اتحفظت أسعار الشحن (${Object.keys(rates).length} محافظة) ✓`, 'ok');
+  });
 }
 
 async function loadLoginItem() {
@@ -710,11 +763,21 @@ function wire() {
     const b = e.target.closest('[data-rm]');
     if (b) { state.lines.splice(+b.dataset.rm, 1); renderLines(); }
   };
-  $('#ncShipping').oninput = renderTotals;
+  $('#ncShipping').oninput = () => {
+    state.shipManual = true;
+    const hint = $('#ncShipHint');
+    hint.textContent = 'سعر متعدّل بإيدك';
+    hint.classList.remove('warn');
+    renderTotals();
+  };
+  $('#ncProvince').onchange = () => autoShipping({ force: true });
+  $('#ncCity').addEventListener('change', () => autoShipping());
+  $('#ncAddress').addEventListener('change', () => autoShipping());
   $('#ncProvince').innerHTML = PROVINCES.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
   $('#ncCreate').onclick = (e) => createOrder(e.target);
 
   $('#sAuthMode').onchange = toggleAuthFields;
+  $('#sRatesSave').onclick = (e) => saveRates(e.target);
   $('#sLogin').onchange = async (e) => {
     const want = e.target.checked;
     try {

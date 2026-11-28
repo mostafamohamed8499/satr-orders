@@ -20,7 +20,24 @@ const DEFAULTS = {
   bhNotes: 'المعاينة قبل الدفع - استبدال فقط - الاتصال قبل الوصول',
   defaultShipping: 70,
   sound: true,
+  // Black Horse shipping price per governorate (key = governorate as written in AreasView).
+  // Editable in Settings; a governorate with no price falls back to defaultShipping.
+  shippingRates: {},
 };
+
+/** Keep only governorate → non-negative number; blank removes the price. */
+function cleanRates(v) {
+  const out = {};
+  if (!v || typeof v !== 'object') return out;
+  for (const [gov, price] of Object.entries(v)) {
+    const key = String(gov).trim();
+    if (!key || key.length > 60) continue;
+    if (price === '' || price == null) continue;
+    const n = Number(price);
+    if (Number.isFinite(n) && n >= 0) out[key] = Math.round(n * 100) / 100;
+  }
+  return out;
+}
 
 const file = () => path.join(app.getPath('userData'), 'settings.json');
 let cache = null;
@@ -50,6 +67,8 @@ function load() {
     raw = {};
   }
   const s = { ...DEFAULTS, ...raw };
+  // Until prices are saved once on this device, start from the built-in Black Horse prices.
+  s.shippingRates = raw.shippingRates ? cleanRates(raw.shippingRates) : { ...DEFAULTS.shippingRates };
   for (const k of SECRET_KEYS) s[k] = decrypt(raw[k]);
   cache = s;
   return s;
@@ -62,6 +81,7 @@ function save(partial) {
     if (!(k in DEFAULTS)) continue;
     // Empty secret field from the UI means "keep the saved one".
     if (SECRET_KEYS.includes(k) && (v === '' || v == null)) continue;
+    if (k === 'shippingRates') { next[k] = cleanRates(v); continue; }
     next[k] = typeof DEFAULTS[k] === 'number' ? Number(v) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : String(v).trim();
   }
   const onDisk = { ...next };
