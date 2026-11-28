@@ -206,22 +206,37 @@
    * from the province), then look it up in rates { governorate: price }.
    * Returns { gov, price } — price is null when that governorate has no price set.
    */
+  const isAreaKey = (k) => /^\s*\(/.test(k);
+  const areaKey = (full) => String(full).trim().replace(/\s+/g, ' ');
+
   function shippingFor(parsed, rates, addr = {}) {
-    const byNorm = new Map(Object.entries(rates || {}).map(([g, p]) => [normalizeArabic(g), p]));
+    const govRates = new Map();
+    const areaRates = new Map();
+    for (const [k, p] of Object.entries(rates || {})) {
+      if (isAreaKey(k)) areaRates.set(areaKey(k), p);
+      else govRates.set(normalizeArabic(k), p);
+    }
     let gov = '';
+    let area = '';
     const g = guessArea(parsed, addr);
-    if (g.area && g.score > 1) gov = parsed.find((a) => a.full === g.area).gov.trim();
+    if (g.area && g.score > 1) {
+      const a = parsed.find((x) => x.full === g.area);
+      gov = a.gov.trim();
+      area = a.area.trim();
+      const ap = areaRates.get(areaKey(a.full));
+      if (ap != null) return { gov, area, price: Number(ap), byArea: true };
+    }
     if (!gov) {
       const nProv = resolveProvince(addr.province, addr.provinceCode);
       const hit = parsed.find((a) => a.nGov === nProv);
       if (hit) gov = hit.gov.trim();
     }
-    if (!gov) return { gov: '', price: null };
-    const price = byNorm.get(normalizeArabic(gov));
-    return { gov, price: price == null ? null : Number(price) };
+    if (!gov) return { gov: '', area, price: null, byArea: false };
+    const price = govRates.get(normalizeArabic(gov));
+    return { gov, area, price: price == null ? null : Number(price), byArea: false };
   }
 
-  const api = { normalizeArabic, parseAreas, guessArea, searchAreas, resolveProvince, governorates, shippingFor };
+  const api = { normalizeArabic, parseAreas, guessArea, searchAreas, resolveProvince, governorates, shippingFor, isAreaKey, areaKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SatrAreas = api;
 })(typeof window !== 'undefined' ? window : globalThis);

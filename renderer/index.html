@@ -160,8 +160,16 @@
         </div>
         <div class="card">
           <h3>أسعار الشحن (بلاك هورس)</h3>
-          <p class="hint top">لما تختاري المحافظة في أوردر الرسايل، سعرها بيتحط في الشحن لوحده. أكتوبر وزايد والتجمع والعبور والشروق بيتحسبوا على «اطراف القاهرة و الجيزة». لو المحافظة ملهاش سعر هنا، بيتحط سعر الشحن الافتراضي. لو بلاك هورس غيّروا الأسعار، عدّليها هنا ودوسي حفظ.</p>
+          <p class="hint top">في أوردر الرسايل، سعر الشحن بيتحط لوحده من المحافظة والمدينة. لو المنطقة ليها سعر مختلف عن محافظتها (زي حلوان والمقطم)، بيتحط سعرها هي. لو بلاك هورس غيّروا الأسعار، عدّليها هنا ودوسي «حفظ الأسعار».</p>
+          <h4 class="subhead">سعر كل محافظة</h4>
           <div class="rates" id="sRates"></div>
+          <h4 class="subhead">مناطق سعرها مختلف عن محافظتها</h4>
+          <div class="zones" id="sZones"></div>
+          <div class="zone-add">
+            <div id="sZoneArea"></div>
+            <input id="sZonePrice" type="number" min="0" placeholder="السعر" />
+            <button id="sZoneAdd">إضافة منطقة</button>
+          </div>
           <div class="actions"><button id="sRatesSave" class="primary">حفظ الأسعار</button></div>
         </div>
         <div class="card">

@@ -5,6 +5,7 @@ const path = require('path');
 const { app, safeStorage } = require('electron');
 
 const SECRET_KEYS = ['clientSecret', 'adminToken'];
+const BLACK_HORSE_RATES = require('../shared/blackhorse-rates');
 
 const DEFAULTS = {
   storeDomain: '0bhtzh-gk.myshopify.com',
@@ -22,7 +23,8 @@ const DEFAULTS = {
   sound: true,
   // Black Horse shipping price per governorate (key = governorate as written in AreasView).
   // Editable in Settings; a governorate with no price falls back to defaultShipping.
-  shippingRates: {},
+  shippingRates: { ...BLACK_HORSE_RATES },
+  shippingRatesEdited: false, // true once prices were changed in Settings on this device
 };
 
 /** Keep only governorate → non-negative number; blank removes the price. */
@@ -31,7 +33,7 @@ function cleanRates(v) {
   if (!v || typeof v !== 'object') return out;
   for (const [gov, price] of Object.entries(v)) {
     const key = String(gov).trim();
-    if (!key || key.length > 60) continue;
+    if (!key || key.length > 120) continue;
     if (price === '' || price == null) continue;
     const n = Number(price);
     if (Number.isFinite(n) && n >= 0) out[key] = Math.round(n * 100) / 100;
@@ -67,8 +69,9 @@ function load() {
     raw = {};
   }
   const s = { ...DEFAULTS, ...raw };
-  // Until prices are saved once on this device, start from the built-in Black Horse prices.
-  s.shippingRates = raw.shippingRates ? cleanRates(raw.shippingRates) : { ...DEFAULTS.shippingRates };
+  // Until prices are edited in Settings on this device, use the built-in Black Horse price list.
+  s.shippingRates = raw.shippingRatesEdited ? cleanRates(raw.shippingRates) : { ...DEFAULTS.shippingRates };
+  s.shippingRatesEdited = !!raw.shippingRatesEdited;
   for (const k of SECRET_KEYS) s[k] = decrypt(raw[k]);
   cache = s;
   return s;
@@ -81,7 +84,8 @@ function save(partial) {
     if (!(k in DEFAULTS)) continue;
     // Empty secret field from the UI means "keep the saved one".
     if (SECRET_KEYS.includes(k) && (v === '' || v == null)) continue;
-    if (k === 'shippingRates') { next[k] = cleanRates(v); continue; }
+    if (k === 'shippingRates') { next[k] = cleanRates(v); next.shippingRatesEdited = true; continue; }
+    if (k === 'shippingRatesEdited') continue;
     next[k] = typeof DEFAULTS[k] === 'number' ? Number(v) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : String(v).trim();
   }
   const onDisk = { ...next };

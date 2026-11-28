@@ -561,7 +561,7 @@ function autoShipping({ force = false } = {}) {
   const hint = $('#ncShipHint');
   if (r.price != null) {
     $('#ncShipping').value = r.price;
-    hint.textContent = `سعر بلاك هورس لـ ${r.gov}`;
+    hint.textContent = r.byArea ? `سعر بلاك هورس لمنطقة ${r.area} (${r.gov})` : `سعر بلاك هورس لـ ${r.gov}`;
     hint.classList.remove('warn');
   } else {
     $('#ncShipping').value = state.settings.defaultShipping ?? '';
@@ -627,15 +627,48 @@ function fillSettings() {
   toggleAuthFields();
 }
 
+// Area prices being edited (area key → price); governorate prices are read from their inputs on save.
 function renderRates() {
   const rates = state.settings.shippingRates || {};
-  const byNorm = new Map(Object.entries(rates).map(([g, p]) => [A.normalizeArabic(g), p]));
+  const byNorm = new Map(Object.entries(rates).filter(([k]) => !A.isAreaKey(k)).map(([g, p]) => [A.normalizeArabic(g), p]));
   $('#sRates').innerHTML = A.governorates(state.parsedAreas)
     .map((g) => {
       const v = byNorm.get(A.normalizeArabic(g));
       return `<label>${esc(g)}<input type="number" min="0" step="1" data-gov="${esc(g)}" value="${v == null ? '' : v}" placeholder="—"></label>`;
     })
     .join('');
+  state.zoneDraft = new Map(Object.entries(rates).filter(([k]) => A.isAreaKey(k)).map(([k, p]) => [A.areaKey(k), Number(p)]));
+  renderZones();
+  if (!state.zoneCombo) {
+    state.zonePick = '';
+    state.zoneCombo = areaCombo({ value: '', unsure: false, onSelect: (a) => { state.zonePick = a; } });
+    $('#sZoneArea').appendChild(state.zoneCombo);
+    $('input', state.zoneCombo).placeholder = 'ابحثي عن المنطقة…';
+  }
+}
+
+// Areas grouped by price, like the courier's own price list.
+function renderZones() {
+  const groups = new Map();
+  for (const [k, p] of state.zoneDraft) {
+    if (!groups.has(p)) groups.set(p, []);
+    groups.get(p).push(k);
+  }
+  const prices = [...groups.keys()].sort((a, b) => a - b);
+  $('#sZones').innerHTML = prices.length
+    ? prices
+        .map((p) => {
+          const chips = groups.get(p)
+            .sort((a, b) => a.localeCompare(b, 'ar'))
+            .map((k) => {
+              const m = /^\(\s*(.+?)\s*\)\s*(.*)$/.exec(k) || [k, '', k];
+              return `<span class="chip">${esc(m[2])} <span class="gov">${esc(m[1])}</span><button data-rm-zone="${esc(k)}" title="شيل المنطقة دي" aria-label="شيل ${esc(m[2])}">✕</button></span>`;
+            })
+            .join('');
+          return `<div class="zone"><div class="zone-head">سعر <input type="number" min="0" value="${p}" data-zone-price="${p}"> للمناطق دي<span class="muted">${groups.get(p).length} منطقة</span></div><div class="chips">${chips}</div></div>`;
+        })
+        .join('')
+    : '<p class="hint">مفيش مناطق ليها سعر خاص.</p>';
 }
 
 async function saveRates(btn) {
@@ -646,10 +679,12 @@ async function saveRates(btn) {
     if (!Number.isFinite(n) || n < 0) return toast(`سعر ${inp.dataset.gov} غلط`, 'err');
     rates[inp.dataset.gov] = n;
   }
+  for (const [k, p] of state.zoneDraft) rates[k] = p;
   await busy(btn, async () => {
     state.settings = await api('saveSettings', { shippingRates: rates });
     renderRates();
-    toast(`اتحفظت أسعار الشحن (${Object.keys(rates).length} محافظة) ✓`, 'ok');
+    const govs = Object.keys(rates).filter((k) => !A.isAreaKey(k)).length;
+    toast(`اتحفظت أسعار الشحن: ${govs} محافظة و ${state.zoneDraft.size} منطقة ✓`, 'ok');
   });
 }
 
@@ -778,6 +813,34 @@ function wire() {
 
   $('#sAuthMode').onchange = toggleAuthFields;
   $('#sRatesSave').onclick = (e) => saveRates(e.target);
+  $('#sZones').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm-zone]');
+    if (!b) return;
+    state.zoneDraft.delete(b.dataset.rmZone);
+    renderZones();
+  });
+  // Changing a group's price moves every area in it (the courier changes prices per group).
+  $('#sZones').addEventListener('change', (e) => {
+    const inp = e.target.closest('[data-zone-price]');
+    if (!inp) return;
+    const from = Number(inp.dataset.zonePrice);
+    const to = Number(inp.value);
+    if (inp.value.trim() === '' || !Number.isFinite(to) || to < 0) { inp.value = from; return toast('السعر غلط', 'err'); }
+    for (const [k, p] of state.zoneDraft) if (p === from) state.zoneDraft.set(k, to);
+    renderZones();
+  });
+  $('#sZoneAdd').onclick = () => {
+    const area = state.zonePick;
+    const price = Number($('#sZonePrice').value);
+    if (!area) return toast('اختاري المنطقة من القايمة', 'err');
+    if ($('#sZonePrice').value.trim() === '' || !Number.isFinite(price) || price < 0) return toast('اكتبي السعر', 'err');
+    state.zoneDraft.set(A.areaKey(area), price);
+    state.zonePick = '';
+    state.zoneCombo.setValue('');
+    $('#sZonePrice').value = '';
+    renderZones();
+    toast('اتضافت — متنسيش «حفظ الأسعار»', 'ok');
+  };
   $('#sLogin').onchange = async (e) => {
     const want = e.target.checked;
     try {

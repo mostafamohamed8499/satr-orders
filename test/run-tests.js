@@ -179,19 +179,59 @@ const rawOrder = (over = {}) => ({
     assert.ok(g.includes('بورسعيد'), 'trimmed names (template has an extra space)');
   });
   await test('price follows the province; outskirts cities get the outskirts price', () => {
-    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'C', city: 'مدينة نصر' }), { gov: 'القاهرة', price: 60 });
-    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'GZ', city: 'الشيخ زايد' }), { gov: 'اطراف القاهرة و الجيزة', price: 70 });
-    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'C', city: 'التجمع الخامس' }), { gov: 'اطراف القاهرة و الجيزة', price: 70 });
-    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'ALX', city: '' }), { gov: 'الاسكندرية', price: 75 });
-    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'GZ', city: '' }), { gov: 'الجيزة', price: 60 });
+    assert.strictEqual(A.shippingFor(P, RATES, { provinceCode: 'C', city: 'مدينة نصر' }).price, 60);
+    { const r = A.shippingFor(P, RATES, { provinceCode: 'GZ', city: 'الشيخ زايد' }); assert.strictEqual(r.gov, 'اطراف القاهرة و الجيزة'); assert.strictEqual(r.price, 70); }
+    { const r = A.shippingFor(P, RATES, { provinceCode: 'C', city: 'التجمع الخامس' }); assert.strictEqual(r.gov, 'اطراف القاهرة و الجيزة'); assert.strictEqual(r.price, 70); }
+    { const r = A.shippingFor(P, RATES, { provinceCode: 'ALX', city: '' }); assert.strictEqual(r.gov, 'الاسكندرية'); assert.strictEqual(r.price, 75); }
+    { const r = A.shippingFor(P, RATES, { provinceCode: 'GZ', city: '' }); assert.strictEqual(r.gov, 'الجيزة'); assert.strictEqual(r.price, 60); }
   });
   await test('no price for a governorate → null (form falls back to the default price)', () => {
-    assert.deepStrictEqual(A.shippingFor(P, RATES, { provinceCode: 'SHG', city: 'سوهاج' }), { gov: 'سوهاج', price: null });
-    assert.deepStrictEqual(A.shippingFor(P, {}, { provinceCode: 'C' }), { gov: 'القاهرة', price: null });
+    { const r = A.shippingFor(P, RATES, { provinceCode: 'SHG', city: 'سوهاج' }); assert.strictEqual(r.gov, 'سوهاج'); assert.strictEqual(r.price, null); }
+    { const r = A.shippingFor(P, {}, { provinceCode: 'C' }); assert.strictEqual(r.gov, 'القاهرة'); assert.strictEqual(r.price, null); }
   });
   await test('rate keys match with any alef / taa marbuta spelling', () => {
     assert.strictEqual(A.shippingFor(P, { 'القاهره': 55 }, { provinceCode: 'C' }).price, 55);
     assert.strictEqual(A.shippingFor(P, { 'الاسكندريه': 80 }, { provinceCode: 'ALX' }).price, 80);
+  });
+
+  const BH = require('../src/shared/blackhorse-rates');
+  await test('every key in the Black Horse price list is a real governorate / AreasView area', () => {
+    const areas = new Set(P.map((a) => A.areaKey(a.full)));
+    const govs = new Set(A.governorates(P));
+    for (const k of Object.keys(BH)) assert.ok(A.isAreaKey(k) ? areas.has(A.areaKey(k)) : govs.has(k), 'unknown key: ' + k);
+  });
+  const price = (provinceCode, city) => A.shippingFor(P, BH, { provinceCode, city }).price;
+  await test('Black Horse list: Cairo/Giza 65, Helwan/Mokattam/1st Settlement 70', () => {
+    assert.strictEqual(price('C', 'مدينة نصر'), 65);
+    assert.strictEqual(price('GZ', 'فيصل'), 65);
+    assert.strictEqual(price('C', 'حلوان'), 70);
+    assert.strictEqual(price('C', 'المقطم'), 70);
+    assert.strictEqual(price('C', 'التجمع الاول'), 70);
+    assert.strictEqual(price('C', 'الرحاب'), 70);
+  });
+  await test('Black Horse list: October / Zayed / 5th Settlement 75, Hadayek October 80, Ayyat 105', () => {
+    assert.strictEqual(price('GZ', '6 أكتوبر'), 75);
+    assert.strictEqual(price('GZ', 'الشيخ زايد'), 75);
+    assert.strictEqual(price('C', 'التجمع الخامس'), 75);
+    assert.strictEqual(price('GZ', 'كرداسة'), 75);
+    assert.strictEqual(price('GZ', 'حدائق اكتوبر'), 80);
+    assert.strictEqual(price('GZ', 'البدرشين'), 80);
+    assert.strictEqual(price('GZ', 'العياط'), 105);
+  });
+  await test('Black Horse list: governorates outside Cairo', () => {
+    assert.strictEqual(price('ALX', 'سموحة'), 85);
+    assert.strictEqual(price('KB', 'بنها'), 85);
+    assert.strictEqual(price('SHR', 'الزقازيق'), 90);
+    assert.strictEqual(price('MN', 'المنيا'), 105);
+    assert.strictEqual(price('LX', 'الاقصر'), 120);
+    assert.strictEqual(price('BA', 'الغردقة'), 170);
+    assert.strictEqual(price('MT', 'مرسى مطروح'), 150);
+    assert.strictEqual(price('JS', 'شرم الشيخ'), null, 'not on the list → default price in the form');
+  });
+  await test('an area price set in Settings beats its governorate', () => {
+    const r = { 'القاهرة': 65, '( القاهرة ) مدينة نصر': 99 };
+    assert.deepStrictEqual(A.shippingFor(P, r, { provinceCode: 'C', city: 'مدينة نصر' }), { gov: 'القاهرة', area: 'مدينة نصر', price: 99, byArea: true });
+    assert.strictEqual(A.shippingFor(P, r, { provinceCode: 'C', city: 'شبرا' }).price, 65);
   });
 
   console.log('\nOrders');
