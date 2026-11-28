@@ -279,6 +279,21 @@ const rawOrder = (over = {}) => ({
     assert.ok(url.startsWith('https://wa.me/201001234567?text='));
   });
 
+  await test('deposit math: partial deposit is subtracted from the amount to collect', () => {
+    assert.deepStrictEqual(O.depositSummary(715, 1, 200, 100), { required: 200, paid: 100, remaining: 100, cod: 615, codAfter: 515 });
+    assert.deepStrictEqual(O.depositSummary(715, 1, 200, 200), { required: 200, paid: 200, remaining: 0, cod: 515, codAfter: 515 });
+    assert.deepStrictEqual(O.depositSummary(715, 1, 200, ''), { required: 200, paid: 0, remaining: 200, cod: 715, codAfter: 515 });
+    assert.deepStrictEqual(O.depositSummary(1270, 3, 200, 700), { required: 600, paid: 700, remaining: 0, cod: 570, codAfter: 570 });
+  });
+  await test('WhatsApp message with part of the deposit paid asks only for the rest', () => {
+    const m = O.whatsappMessage({ ...order, tags: ['deposit-200'] }, settings); // 3 pieces → 600 required
+    assert.ok(m.includes('استلمنا 200 جنيه من العربون'), m);
+    assert.ok(m.includes('باقي العربون 400 جنيه'));
+    assert.ok(m.includes('الباقي 670 جنيه يُدفع عند الاستلام'));
+    const full = O.whatsappMessage({ ...order, tags: ['deposit-600'] }, settings);
+    assert.ok(full.includes('استلمنا العربون 600 جنيه') && full.includes('الباقي 670 جنيه') && !full.includes('برجاء تحويل'));
+  });
+
   console.log('\nCode 39 + label');
   await test('Code 39 patterns: every char has exactly 3 wide elements', () => {
     for (const [c, p] of Object.entries(O.CODE39)) assert.strictEqual(p.replace(/n/g, '').length, 3, c);

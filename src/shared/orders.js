@@ -44,6 +44,25 @@
     return Math.max(0, round2(num(o.total) - depositAmount(o)));
   }
 
+  /**
+   * Deposit math used by the message-order form and the WhatsApp text.
+   * required = perPiece × pieces; cod = what the courier collects now (total − paid);
+   * codAfter = what it will collect once the rest of the deposit is paid.
+   */
+  function depositSummary(total, pieces, perPiece, paid) {
+    const t = Math.max(0, num(total));
+    const required = num(perPiece) * num(pieces);
+    const p = Math.max(0, num(paid));
+    const remaining = Math.max(0, round2(required - p));
+    return {
+      required,
+      paid: p,
+      remaining,
+      cod: Math.max(0, round2(t - p)),
+      codAfter: Math.max(0, round2(t - Math.max(p, required))),
+    };
+  }
+
   const itemLine = (i) => `${i.title}${i.variantTitle ? ' - ' + i.variantTitle : ''}`;
   const itemsSummary = (o) =>
     (o.items || []).map((i) => `${itemLine(i)}${num(i.quantity) > 1 ? ' × ' + i.quantity : ''}`).join(' + ');
@@ -78,7 +97,27 @@
   function whatsappMessage(o, settings) {
     const pieces = pieceCount(o);
     const perPiece = num(settings.depositPerPiece || 200);
-    const deposit = perPiece * pieces;
+    const d = depositSummary(o.total, pieces, perPiece, isFullyPaid(o) ? o.total : depositAmount(o));
+    const pay = `عن طريق فودافون كاش / إنستاباي على الرقم: ${settings.paymentNumber || '01011628139'}`;
+    let depositLines;
+    if (d.paid > 0 && d.remaining === 0) {
+      depositLines = [`✅ استلمنا العربون ${money(d.paid)}، شكراً ليكي 🤍`, `الباقي ${money(d.cod)} يُدفع عند الاستلام.`];
+    } else if (d.paid > 0) {
+      depositLines = [
+        `✅ استلمنا ${money(d.paid)} من العربون، والعربون المطلوب ${money(d.required)} (${perPiece} × ${pieces} ${pieces === 1 ? 'قطعة' : 'قطع'})`,
+        `برجاء تحويل باقي العربون ${money(d.remaining)} خلال 24 ساعة`,
+        pay,
+        'وبرجاء إرسال سكرين شوت التحويل هنا 📸',
+        `الباقي ${money(d.codAfter)} يُدفع عند الاستلام.`,
+      ];
+    } else {
+      depositLines = [
+        `✅ لتأكيد الطلب برجاء تحويل العربون ${money(d.required)} (${perPiece} × ${pieces} ${pieces === 1 ? 'قطعة' : 'قطع'}) خلال 24 ساعة`,
+        pay,
+        'وبرجاء إرسال سكرين شوت التحويل هنا 📸',
+        `الباقي ${money(d.codAfter)} يُدفع عند الاستلام.`,
+      ];
+    }
     const items = (o.items || []).map((i) => `• ${itemLine(i)} × ${i.quantity}`).join('\n');
     const addr = [fullAddress(o), o.city, o.province].filter(Boolean).join('، ');
     const name = (o.customerName || '').split(' ')[0];
@@ -93,10 +132,7 @@
       `💰 الإجمالي: ${money(o.total)}`,
       `📍 العنوان: ${addr}`,
       '',
-      `✅ لتأكيد الطلب برجاء تحويل العربون ${money(deposit)} (${perPiece} × ${pieces} ${pieces === 1 ? 'قطعة' : 'قطع'}) خلال 24 ساعة`,
-      `عن طريق فودافون كاش / إنستاباي على الرقم: ${settings.paymentNumber || '01011628139'}`,
-      'وبرجاء إرسال سكرين شوت التحويل هنا 📸',
-      `الباقي ${money(Math.max(0, num(o.total) - deposit))} يُدفع عند الاستلام.`,
+      ...depositLines,
       '',
       '📌 سياسة ستر:',
       '• مدة التصنيع من 7 إلى 15 يوم عمل',
@@ -247,7 +283,7 @@ ${orders.map((o) => labelPage(o, settings, dateStr)).join('\n')}
   }
 
   const api = {
-    STATUS, exportProblems, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
+    STATUS, exportProblems, depositSummary, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
     orderNumber, fullAddress, localPhone, intlPhone, money, whatsappMessage, whatsappUrl,
     code39Modules, code39Html, labelsDocument, isFullyPaid, CODE39,
   };

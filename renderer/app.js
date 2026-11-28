@@ -539,12 +539,19 @@ function renderTotals() {
   const sub = state.lines.reduce((s, l) => s + l.price * l.quantity, 0);
   const pieces = state.lines.reduce((s, l) => s + l.quantity, 0);
   const ship = Number($('#ncShipping').value) || 0;
-  const dep = (state.settings.depositPerPiece || 200) * pieces;
+  const d = S.depositSummary(sub + ship, pieces, state.settings.depositPerPiece || 200, $('#ncDeposit').value);
+  let depositRows = `العربون المطلوب <b>${esc(S.money(d.required))}</b><br>`;
+  if (d.paid > 0) {
+    depositRows += `العربون المدفوع <b>− ${esc(S.money(d.paid))}</b><br>`;
+    if (d.remaining > 0) depositRows += `<span class="warnline">باقي من العربون <b>${esc(S.money(d.remaining))}</b></span><br>`;
+  }
   $('#ncTotals').innerHTML = `
     المنتجات (${pieces} قطعة) <b>${esc(S.money(sub))}</b><br>
     الشحن <b>${esc(S.money(ship))}</b><br>
     الإجمالي <b>${esc(S.money(sub + ship))}</b><br>
-    العربون المطلوب <b>${esc(S.money(dep))}</b>`;
+    ${depositRows}
+    <span class="codline">المطلوب تحصيله عند الاستلام <b>${esc(S.money(d.cod))}</b></span>
+    ${d.paid > 0 && d.remaining > 0 ? `<span class="subnote">هيبقى ${esc(S.money(d.codAfter))} لما باقي العربون يتدفع</span>` : ''}`;
 }
 
 // Shipping follows the governorate (Black Horse price list in Settings). A price typed by hand
@@ -806,6 +813,7 @@ function wire() {
     renderTotals();
   };
   $('#ncProvince').onchange = () => autoShipping({ force: true });
+  $('#ncDeposit').oninput = renderTotals;
   $('#ncCity').addEventListener('change', () => autoShipping());
   $('#ncAddress').addEventListener('change', () => autoShipping());
   $('#ncProvince').innerHTML = PROVINCES.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');

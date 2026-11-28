@@ -159,13 +159,13 @@ npm run icons
 npm run dist:mac
 ```
 
-بيطلع `dist/Satr Orders-1.4.0-arm64.dmg` و `dist/Satr Orders-1.4.0.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
+بيطلع `dist/Satr Orders-1.4.1-arm64.dmg` و `dist/Satr Orders-1.4.1.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
 
 ```bash
 npm run dist:win
 ```
 
-بيطلع `dist/Satr Orders Setup 1.4.0.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
+بيطلع `dist/Satr Orders Setup 1.4.1.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
 
 ## 7) الاختبارات
 
