@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://cdn.shopify.com data:; connect-src 'none'" />
+  <title>Satr Orders — ستر</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="logo"><span class="ar">ستر</span><span class="en">أوردرات</span></div>
+    <nav>
+      <button data-view="orders" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg><span>الأوردرات</span></button>
+      <button data-view="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.8 7L4 20l1.1-4A8 8 0 1 1 20 12z"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>أوردر رسائل</span></button>
+      <button data-view="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>تصدير بلاك هورس</span></button>
+      <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>الإعدادات</span></button>
+    </nav>
+    <div class="sync" id="sync"><span class="dot"></span><span id="syncText">جاري الاتصال…</span></div>
+  </aside>
+
+  <main>
+    <!-- ORDERS -->
+    <section id="view-orders" class="view active">
+      <header class="topbar">
+        <h2>الأوردرات</h2>
+        <div class="tools">
+          <input id="search" type="search" placeholder="بحث: رقم، اسم، موبايل، مدينة…" />
+          <button id="refresh" class="ghost icon" title="تحديث" aria-label="تحديث"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+        </div>
+      </header>
+      <div class="pipeline" id="statusTabs"></div>
+      <div class="bulkbar hidden" id="bulkbar">
+        <span id="bulkCount"></span>
+        <button id="bulkLabels">طباعة البواليص</button>
+        <button id="bulkExport">تصدير لبلاك هورس</button>
+        <button id="bulkClear" class="ghost">إلغاء التحديد</button>
+      </div>
+      <div class="tablewrap">
+        <table class="orders list">
+          <colgroup>
+            <col class="c-chk" /><col class="c-ord" /><col class="c-date" /><col class="c-who" /><col class="c-phone" />
+            <col class="c-qty" /><col class="c-total" /><col class="c-dep" /><col class="c-status" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="chk"><input type="checkbox" id="checkAll" /></th>
+              <th>الأوردر</th><th>التاريخ</th><th>العميل والمدينة</th><th>الموبايل</th>
+              <th>القطع</th><th>الإجمالي</th><th>العربون</th><th>الحالة</th>
+            </tr>
+          </thead>
+          <tbody id="ordersBody"></tbody>
+        </table>
+        <div class="empty hidden" id="ordersEmpty">مفيش أوردرات هنا</div>
+      </div>
+    </section>
+
+    <!-- NEW MESSAGE ORDER -->
+    <section id="view-new" class="view">
+      <header class="topbar"><h2>أوردر رسائل جديد</h2><p class="sub">من واتساب أو إنستجرام. بيتسجّل في Shopify على إنه مستني الدفع.</p></header>
+      <div class="form-grid">
+        <div class="card">
+          <h3>المنتجات</h3>
+          <div class="row2">
+            <label>المنتج<select id="npProduct"></select></label>
+            <label>الكمية<input id="npQty" type="number" min="1" value="1" /></label>
+          </div>
+          <div id="npOptions" class="row2"></div>
+          <div class="variant-info" id="npVariantInfo"></div>
+          <button id="npAdd">إضافة للأوردر</button>
+          <table class="lines"><tbody id="npLines"></tbody></table>
+        </div>
+        <div class="card">
+          <h3>بيانات العميل</h3>
+          <label>الاسم<input id="ncName" /></label>
+          <label>الموبايل<input id="ncPhone" dir="ltr" placeholder="01xxxxxxxxx" /></label>
+          <label>العنوان<input id="ncAddress" /></label>
+          <div class="row2">
+            <label>المدينة / المنطقة<input id="ncCity" /></label>
+            <label>المحافظة<select id="ncProvince"></select></label>
+          </div>
+          <div class="row2">
+            <label>سعر الشحن<input id="ncShipping" type="number" min="0" /></label>
+            <label>عربون مدفوع (اختياري)<input id="ncDeposit" type="number" min="0" placeholder="0" /></label>
+          </div>
+          <label>ملاحظة<input id="ncNote" /></label>
+          <div class="totals" id="ncTotals"></div>
+          <button id="ncCreate" class="primary">إنشاء الأوردر في Shopify</button>
+          <p class="hint">بيتعمل Draft بشروط دفع "Due on fulfillment" وبعدين يتكمّل لأوردر — من غير ما يتسجل مدفوع.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- EXPORT -->
+    <section id="view-export" class="view">
+      <header class="topbar">
+        <h2>تصدير شيت بلاك هورس</h2>
+        <div class="tools">
+          <label class="inline"><input type="checkbox" id="exShipped" /> اعرض اللي اتشحن كمان</label>
+          <button id="exRun" class="primary">تصدير المختار</button>
+        </div>
+      </header>
+      <p class="hint pad">الأوردرات اللي دفعت العربون ولسه ما اتصدّرتش. قبل التصدير البرنامج بيراجع Shopify تاني، عشان ما فيش أوردر يتصدّر مرتين.</p>
+      <div class="tablewrap">
+        <table class="orders export">
+          <thead>
+            <tr>
+              <th class="chk"><input type="checkbox" id="exAll" checked /></th>
+              <th>الأوردر</th><th>المستلم</th><th>المحتوى</th><th>القطع</th>
+              <th class="w-area">المنطقة</th><th>قيمة الشحنة</th><th>ملاحظات</th>
+            </tr>
+          </thead>
+          <tbody id="exBody"></tbody>
+        </table>
+        <div class="empty hidden" id="exEmpty">مفيش أوردرات جاهزة للتصدير</div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view">
+      <header class="topbar"><h2>الإعدادات</h2></header>
+      <div class="form-grid">
+        <div class="card">
+          <h3>الاتصال بـ Shopify</h3>
+          <label>دومين المتجر<input id="sDomain" dir="ltr" placeholder="0bhtzh-gk.myshopify.com" /></label>
+          <label>نسخة الـ API<input id="sApiVersion" dir="ltr" placeholder="2026-10" /></label>
+          <label>طريقة الدخول
+            <select id="sAuthMode">
+              <option value="client">Client ID + Secret (Dev Dashboard) — التوكن بيتجدد لوحده</option>
+              <option value="token">Admin API token (shpat_)</option>
+            </select>
+          </label>
+          <div id="sClientFields">
+            <label>Client ID<input id="sClientId" dir="ltr" /></label>
+            <label>Client Secret<input id="sClientSecret" type="password" dir="ltr" autocomplete="off" /></label>
+          </div>
+          <div id="sTokenFields" class="hidden">
+            <label>Admin API token<input id="sAdminToken" type="password" dir="ltr" placeholder="shpat_..." autocomplete="off" /></label>
+          </div>
+          <p class="hint">البيانات السرية بتتشفّر على الجهاز. سيب الخانة فاضية عشان تفضل القيمة المحفوظة.</p>
+        </div>
+        <div class="card">
+          <h3>بيانات المتجر</h3>
+          <div class="row2">
+            <label>العربون لكل قطعة<input id="sDeposit" type="number" min="0" /></label>
+            <label>سعر الشحن الافتراضي<input id="sShipping" type="number" min="0" /></label>
+          </div>
+          <label>اسم الراسل<input id="sSender" /></label>
+          <div class="row2">
+            <label>رقم واتساب المتجر (على البوليصة)<input id="sWhatsapp" dir="ltr" /></label>
+            <label>رقم فودافون كاش / إنستاباي<input id="sPayment" dir="ltr" /></label>
+          </div>
+          <label>ملاحظات بلاك هورس الافتراضية<input id="sBhNotes" /></label>
+          <label class="inline"><input type="checkbox" id="sSound" /> صوت مع إشعار الأوردر الجديد</label>
+          <div class="actions">
+            <button id="sSave" class="primary">حفظ</button>
+            <button id="sTest">اختبار الاتصال</button>
+            <button id="sSoundTest" class="ghost">تجربة الصوت</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>التشغيل في الخلفية</h3>
+          <label class="inline"><input type="checkbox" id="sLogin" /> يفتح لوحده مع تشغيل الجهاز</label>
+          <p class="hint">قفل النافذة مش بيقفل البرنامج: بيفضل يزامن كل 15 ثانية ويبعت إشعار مع كل أوردر جديد. هتلاقيه في أيقونة «ستر» في شريط القوائم فوق (ماك) أو جنب الساعة (ويندوز)، ومنها تقدري تفتحيه أو تقفليه خالص.</p>
+          <p class="hint hidden" id="sLoginNA">الخيار ده بيشتغل من النسخة المتسطّبة بس.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Order drawer -->
+  <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
+  <aside class="drawer hidden" id="drawer"></aside>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="../src/shared/areas.js"></script>
+  <script src="../src/shared/orders.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,461 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, Notification, dialog, shell, Tray, Menu, nativeImage, clipboard } = require('electron');
+const fs = require('fs');
+const path = require('path');
+
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+const APP_ID = 'store.satrhijab.orders';
+
+// Windows: notifications only show (and route clicks back) when the AppUserModelID matches the installer's.
+if (IS_WIN) app.setAppUserModelId(APP_ID);
+
+// One running copy only: a second launch just brings the existing window forward
+// (otherwise two copies would both sync and both notify).
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  process.exit(0);
+}
+
+const settings = require('./src/main/settings');
+const { ShopifyClient } = require('./src/main/shopify');
+const { OrderSync } = require('./src/main/sync');
+const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
+const O = require('./src/shared/orders');
+const { parseAreas } = require('./src/shared/areas');
+
+const ASSETS = path.join(__dirname, 'assets');
+const AREAS = JSON.parse(fs.readFileSync(path.join(ASSETS, 'areas.json'), 'utf8'));
+const AREA_SET = new Set(AREAS);
+parseAreas(AREAS); // validate format at startup
+
+let win = null;
+let tray = null;
+let client = null;
+let sync = null;
+let quitting = false; // true only when the user really quits (tray / Cmd+Q / installer)
+let lastStatus = null;
+const liveNotifications = new Set(); // keep references so click handlers aren't garbage-collected
+// Windows toasts read the icon with the OS, which can't look inside app.asar → use the unpacked copy.
+const ICON_PNG = path.join(ASSETS, 'icon.png').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function createWindow({ show = true } = {}) {
+  win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 1024,
+    minHeight: 640,
+    title: 'Satr Orders',
+    show,
+    autoHideMenuBar: !IS_MAC, // Windows: hide the default English File/Edit/View bar
+    icon: IS_MAC ? undefined : path.join(ASSETS, IS_WIN ? 'icon.ico' : 'icon.png'),
+    backgroundColor: '#f7f0ec',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false, // keep the 15 s sync + chime working while hidden
+    },
+  });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Never let the app window navigate away or open arbitrary windows.
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Closing the window only hides it; the app keeps syncing in the background.
+  win.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+    if (IS_MAC && app.dock) app.dock.hide();
+  });
+}
+
+/** Bring the window back (from tray, dock, notification or a second launch). */
+function showWindow() {
+  if (!win || win.isDestroyed()) createWindow();
+  if (IS_MAC && app.dock) app.dock.show();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (IS_MAC) app.focus({ steal: true });
+}
+
+function quitApp() {
+  quitting = true;
+  app.quit();
+}
+
+// ---------------- tray / menu bar ----------------
+function trayImage() {
+  if (IS_MAC) {
+    // Template image: macOS tints it for light/dark menu bars (uses @2x automatically).
+    const img = nativeImage.createFromPath(path.join(ASSETS, 'trayTemplate.png'));
+    img.setTemplateImage(true);
+    return img;
+  }
+  return nativeImage.createFromPath(path.join(ASSETS, IS_WIN ? 'icon.ico' : 'tray.png'));
+}
+
+function syncLabel() {
+  if (!settings.isConfigured()) return 'مش متصل — كمّل الإعدادات';
+  if (!lastStatus) return 'جاري المزامنة…';
+  const t = new Date(lastStatus.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return lastStatus.ok ? `آخر مزامنة ${t} · ${lastStatus.count} أوردر` : `خطأ في المزامنة (${t})`;
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  tray.setToolTip(`Satr Orders — ${syncLabel()}`);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: syncLabel(), enabled: false },
+      { type: 'separator' },
+      { label: 'فتح البرنامج', click: showWindow },
+      {
+        label: 'مزامنة الآن',
+        enabled: settings.isConfigured(),
+        click: async () => {
+          if (sync) await sync.pollOnce();
+        },
+      },
+      { type: 'separator' },
+      { label: 'خروج من Satr Orders', click: quitApp },
+    ])
+  );
+}
+
+function createTray() {
+  tray = new Tray(trayImage());
+  updateTrayMenu();
+  // Windows: left-click opens the window; right-click shows the menu (set via setContextMenu).
+  if (!IS_MAC) tray.on('click', showWindow);
+  tray.on('double-click', showWindow);
+}
+
+function notifyNewOrder(o) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({
+    title: `أوردر جديد ${o.name}`,
+    body: `${o.customerName || ''} — ${O.money(o.total)}${o.city ? ' — ' + o.city : ''}`,
+    silent: false,
+    icon: IS_MAC ? undefined : ICON_PNG,
+  });
+  liveNotifications.add(n);
+  const forget = () => liveNotifications.delete(n);
+  n.on('click', () => {
+    forget();
+    showWindow();
+    // the renderer may still be loading if the window was just re-created
+    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => send('orders:open', o.id));
+    else send('orders:open', o.id);
+  });
+  n.on('close', forget);
+  n.on('failed', forget);
+  n.show();
+}
+
+function startSync() {
+  if (sync) sync.stop();
+  client = new ShopifyClient(() => settings.load());
+  let domain = '';
+  try { domain = client.domain(); } catch { domain = ''; }
+  sync = new OrderSync(client, app.getPath('userData'), () => domain);
+  sync.on('updated', (orders) => send('orders:updated', orders));
+  sync.on('status', (s) => {
+    lastStatus = s;
+    send('sync:status', s);
+    updateTrayMenu();
+  });
+  sync.on('new-orders', (orders) => {
+    orders.forEach(notifyNewOrder);
+    send('orders:new', orders.map((o) => o.id));
+  });
+  lastStatus = null;
+  updateTrayMenu();
+  if (settings.isConfigured()) sync.start();
+}
+
+/** Wraps IPC handlers so errors come back as { ok:false, error } instead of rejecting. */
+function handle(channel, fn) {
+  ipcMain.handle(channel, async (_e, ...args) => {
+    try {
+      return { ok: true, data: await fn(...args) };
+    } catch (err) {
+      console.error(channel, err);
+      return { ok: false, error: err.message || String(err) };
+    }
+  });
+}
+
+const requireId = (id) => {
+  if (typeof id !== 'string' || !id.startsWith('gid://shopify/Order/')) throw new Error('رقم أوردر غير صالح');
+  return id;
+};
+
+// ---------------- settings ----------------
+handle('settings:get', () => settings.publicView());
+handle('settings:save', async (partial) => {
+  const before = settings.load();
+  const domainChanged = partial.storeDomain && partial.storeDomain !== before.storeDomain;
+  settings.save(partial);
+  if (domainChanged && sync) sync.reset();
+  startSync();
+  return settings.publicView();
+});
+handle('settings:test', async () => {
+  const c = new ShopifyClient(() => settings.load());
+  return c.shopInfo();
+});
+
+// ---------------- orders ----------------
+handle('orders:list', () => sync.list());
+handle('orders:refresh', async () => { await sync.pollOnce(); return sync.list(); });
+handle('areas:list', () => AREAS);
+
+// Every change goes to Shopify first; the UI gets the order only after Shopify confirms (re-read).
+handle('orders:markDeposit', async (id, amount) => {
+  requireId(id);
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) throw new Error('مبلغ العربون غير صالح');
+  const clean = Number.isInteger(n) ? String(n) : n.toFixed(2);
+  await client.addTags(id, [`deposit-${clean}`]);
+  return sync.refresh(id);
+});
+handle('orders:markShipped', async (id) => {
+  requireId(id);
+  await client.addTags(id, ['shipped']);
+  return sync.refresh(id);
+});
+handle('orders:setArea', async (id, area) => {
+  requireId(id);
+  if (!AREA_SET.has(area)) throw new Error('المنطقة لازم تكون من قائمة بلاك هورس بالظبط');
+  await client.setBhArea(id, area);
+  return sync.refresh(id);
+});
+
+// ---------------- WhatsApp ----------------
+handle('whatsapp:open', async (id) => {
+  requireId(id);
+  const o = sync.orders.get(id) || (await sync.refresh(id));
+  const phone = O.intlPhone(o.phone);
+  if (!/^\d{10,15}$/.test(phone)) throw new Error('رقم موبايل العميل مش صالح');
+  const s = settings.load();
+  const text = O.whatsappMessage(o, s);
+  // Always copy the message too, so it can be pasted if WhatsApp opens without it.
+  clipboard.writeText(text);
+  let url = O.whatsappUrl(o, s);
+  // Windows hands URLs to the shell (ShellExecute), which can't take very long ones; the encoded
+  // Arabic message is several thousand characters. Open the chat only and rely on the clipboard.
+  const tooLong = IS_WIN && url.length > 2000;
+  if (tooLong) url = `https://wa.me/${phone}`;
+  await shell.openExternal(url);
+  return { copied: true, textInLink: !tooLong };
+});
+
+// ---------------- labels ----------------
+handle('labels:print', async (ids) => {
+  if (!Array.isArray(ids) || !ids.length) throw new Error('اختار أوردر واحد على الأقل');
+  ids.forEach(requireId);
+  const fresh = await client.ordersByIds(ids);
+  sync.upsert(fresh);
+  const date = new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+  const html = O.labelsDocument(fresh, settings.load(), date);
+  const file = path.join(app.getPath('temp'), `satr-labels-${Date.now()}.html`);
+  fs.writeFileSync(file, html, 'utf8');
+  const w = new BrowserWindow({
+    width: 1200,
+    height: 850,
+    title: 'بوالص الشحن',
+    icon: IS_MAC ? undefined : path.join(ASSETS, IS_WIN ? 'icon.ico' : 'icon.png'),
+    autoHideMenuBar: true, // Windows: no File/Edit/View bar over the labels
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  w.webContents.on('will-navigate', (e) => e.preventDefault());
+  w.on('closed', () => fs.unlink(file, () => {}));
+  await w.loadFile(file);
+  return fresh.length;
+});
+
+// ---------------- Black Horse export ----------------
+handle('bh:export', async (rows) => {
+  if (!Array.isArray(rows) || !rows.length) throw new Error('اختار أوردرات للتصدير');
+  rows.forEach((r) => requireId(r.id));
+
+  // 1) Re-query Shopify right now and drop anything already exported (maybe from another device).
+  const fresh = await client.ordersByIds(rows.map((r) => r.id));
+  sync.upsert(fresh);
+  const byId = new Map(fresh.map((o) => [o.id, o]));
+
+  // Block the whole export if any row is missing an area / phone, and say which ones.
+  const problems = O.exportProblems(rows, byId, AREA_SET);
+  if (problems.length) throw new Error('صلّح الأوردرات دي الأول:\n' + problems.map((p) => `${p.name}: ${p.issues.join('، ')}`).join('\n'));
+  const skipped = [];
+  let ready = rows.filter((r) => {
+    const o = byId.get(r.id);
+    if (!o) { skipped.push(`${r.name} (مش موجود)`); return false; }
+    if (o.tags.some((t) => t.toLowerCase() === 'bh-exported')) { skipped.push(`${o.name} (اتصدّر قبل كده)`); return false; }
+    if (o.cancelledAt) { skipped.push(`${o.name} (ملغي)`); return false; }
+    return true;
+  });
+  if (!ready.length) return { file: null, exported: [], skipped };
+
+  // 2) Ask where to save before touching Shopify, so "cancel" changes nothing.
+  const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'حفظ شيت بلاك هورس',
+    defaultPath: path.join(app.getPath('downloads'), `BlackHorse-${stamp}.xlsx`),
+    filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+  });
+  if (canceled || !filePath) return { file: null, exported: [], skipped, canceled: true };
+  const outPath = /\.xlsx$/i.test(filePath) ? filePath : filePath + '.xlsx';
+
+  const template = fs.readFileSync(path.join(ASSETS, 'UploadOrders.xlsx'));
+  const s = settings.load();
+  const toSheetRows = (list) =>
+    list.map((r) => {
+      const o = byId.get(r.id);
+      return {
+        code: Number(O.orderNumber(o)) || O.orderNumber(o),
+        sender: s.senderName,
+        name: r.recipient || o.customerName,
+        phone: O.localPhone(r.phone || o.phone),
+        notes: r.notes || '',
+        area: r.area,
+        address: r.address || [O.fullAddress(o), o.city].filter(Boolean).join('، '),
+        content: r.content || O.itemsSummary(o),
+        qty: Number(r.qty) || O.pieceCount(o),
+        value: Number(r.value),
+      };
+    });
+  const writeSheet = async (list) => {
+    try {
+      fs.writeFileSync(outPath, await buildBlackHorseWorkbook(template, toSheetRows(list)));
+    } catch (e) {
+      // Windows: EBUSY/EPERM when a file with that name is open in Excel.
+      if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) {
+        throw new Error('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.');
+      }
+      throw e;
+    }
+  };
+
+  // 3) Write the file first: if the disk/Excel refuses, nothing has been tagged yet.
+  await writeSheet(ready);
+
+  // 4) Save the chosen area on each order (metafield satr.bh_area) when it changed.
+  for (const r of ready) {
+    const o = byId.get(r.id);
+    if (o.bhArea !== r.area) await client.setBhArea(r.id, r.area);
+  }
+
+  // 5) Tag bh-exported; only orders Shopify confirmed stay in the sheet.
+  const tagged = [];
+  for (const r of ready) {
+    try {
+      await client.addTags(r.id, ['bh-exported']);
+      tagged.push(r);
+    } catch (e) {
+      skipped.push(`${r.name} (${e.message})`);
+    }
+  }
+  if (tagged.length !== ready.length) {
+    if (tagged.length) await writeSheet(tagged);
+    else fs.rmSync(outPath, { force: true });
+  }
+  ready = tagged;
+  if (!ready.length) return { file: null, exported: [], skipped };
+
+  // 6) Refresh the mirror from Shopify.
+  sync.upsert(await client.ordersByIds(ready.map((r) => r.id)));
+  shell.showItemInFolder(outPath);
+  return { file: outPath, exported: ready.map((r) => r.name), skipped };
+});
+
+// ---------------- message orders (Phase 2) ----------------
+handle('products:list', () => client.products());
+
+handle('orders:createMessageOrder', async (form) => {
+  const lines = (form.lines || []).filter((l) => l.variantId && Number(l.quantity) > 0);
+  if (!lines.length) throw new Error('ضيف منتج واحد على الأقل');
+  for (const k of ['name', 'phone', 'address', 'city', 'provinceCode']) {
+    if (!String(form[k] || '').trim()) throw new Error('كمّل بيانات العميل (الاسم، الموبايل، العنوان، المدينة، المحافظة)');
+  }
+  const phoneLocal = O.localPhone(form.phone);
+  if (!/^01\d{9}$/.test(phoneLocal)) throw new Error('رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 01');
+  const deposit = Number(form.deposit) || 0;
+  const [firstName, ...rest] = String(form.name).trim().split(/\s+/);
+  const address = {
+    firstName,
+    lastName: rest.join(' ') || '-',
+    address1: String(form.address).trim(),
+    city: String(form.city).trim(),
+    provinceCode: String(form.provinceCode).trim(),
+    countryCode: 'EG',
+    phone: '+2' + phoneLocal,
+  };
+  const tags = ['whatsapp-order'];
+  if (deposit > 0) tags.push(`deposit-${Number.isInteger(deposit) ? deposit : deposit.toFixed(2)}`);
+  const input = {
+    lineItems: lines.map((l) => ({ variantId: l.variantId, quantity: Number(l.quantity) })),
+    shippingAddress: address,
+    billingAddress: address,
+    tags,
+    note: String(form.note || '').trim() || undefined,
+    shippingLine: { title: 'شحن', price: Number(form.shipping) || 0 },
+  };
+  const result = await client.createMessageOrder(input);
+  sync.suppressNotify.add(result.orderId);
+  const o = await sync.refresh(result.orderId);
+  return { ...result, order: o };
+});
+
+// ---------------- open at login ----------------
+// Windows: launched with --hidden at login so it starts straight into the tray.
+const LOGIN_ARGS = ['--hidden'];
+const loginItemQuery = () => (IS_WIN ? { args: LOGIN_ARGS } : {});
+
+handle('app:getLoginItem', () => ({
+  supported: app.isPackaged && (IS_MAC || IS_WIN),
+  openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin,
+}));
+handle('app:setLoginItem', (enabled) => {
+  if (!app.isPackaged) throw new Error('الخيار ده بيشتغل من النسخة المتسطّبة بس، مش من npm start');
+  app.setLoginItemSettings({ openAtLogin: !!enabled, ...(IS_WIN ? { args: LOGIN_ARGS } : {}) });
+  return { supported: true, openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin };
+});
+
+// ---------------- app lifecycle ----------------
+function startedHidden() {
+  if (process.argv.includes('--hidden')) return true;
+  try {
+    return IS_MAC && !!app.getLoginItemSettings().wasOpenedAtLogin; // macOS < 13 only; harmless elsewhere
+  } catch {
+    return false;
+  }
+}
+
+app.on('second-instance', showWindow);
+app.on('before-quit', () => { quitting = true; }); // Cmd+Q, Dock → Quit, AppleScript quit, installer
+app.on('activate', () => { if (win) showWindow(); }); // macOS: Dock icon clicked
+
+app.whenReady().then(() => {
+  const hidden = startedHidden();
+  if (hidden && IS_MAC && app.dock) app.dock.hide();
+  createWindow({ show: !hidden });
+  if (IS_WIN) {
+    // Windows logs off / shuts down: let the window really close.
+    win.on('session-end', () => { quitting = true; });
+  }
+  createTray();
+  startSync();
+});
+
+// The window is hidden, never destroyed, on close — so this only fires on a real quit.
+app.on('window-all-closed', () => {
+  if (quitting) app.quit();
+});

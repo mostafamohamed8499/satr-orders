@@ -1,0 +1,772 @@
+/* Satr Orders — renderer. Talks to the main process only through window.satr (preload bridge). */
+'use strict';
+
+const S = window.SatrOrders;
+const A = window.SatrAreas;
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (s) =>
+  String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const PROVINCES = [
+  ['C', 'القاهرة'], ['GZ', 'الجيزة'], ['ALX', 'الإسكندرية'], ['KB', 'القليوبية'], ['SHR', 'الشرقية'],
+  ['DK', 'الدقهلية'], ['GH', 'الغربية'], ['MNF', 'المنوفية'], ['BH', 'البحيرة'], ['KFS', 'كفر الشيخ'],
+  ['DT', 'دمياط'], ['PTS', 'بورسعيد'], ['IS', 'الإسماعيلية'], ['SUZ', 'السويس'], ['FYM', 'الفيوم'],
+  ['BNS', 'بني سويف'], ['MN', 'المنيا'], ['AST', 'أسيوط'], ['SHG', 'سوهاج'], ['KN', 'قنا'],
+  ['LX', 'الأقصر'], ['ASN', 'أسوان'], ['BA', 'البحر الأحمر'], ['WAD', 'الوادي الجديد'], ['MT', 'مطروح'],
+  ['SIN', 'شمال سيناء'], ['JS', 'جنوب سيناء'],
+];
+
+const state = {
+  orders: new Map(),
+  settings: {},
+  parsedAreas: [],
+  filter: 'awaiting',
+  search: '',
+  selected: new Set(),
+  newIds: new Set(),
+  openId: null,
+  ex: new Map(), // export row edits: id → { checked, area, value, notes, phone }
+  exIssues: new Map(), // id → [problems] found when the user pressed export
+  exPreselect: null,
+  products: null,
+  lines: [],
+};
+
+// ---------------- helpers ----------------
+async function api(fn, ...args) {
+  const r = await window.satr[fn](...args);
+  if (!r || !r.ok) throw new Error((r && r.error) || 'خطأ غير معروف');
+  return r.data;
+}
+
+function toast(msg, kind = '') {
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), kind === 'err' ? 9000 : 4500);
+}
+
+async function busy(btn, fn) {
+  btn.disabled = true;
+  btn.classList.add('is-busy');
+  try {
+    return await fn();
+  } catch (e) {
+    toast(e.message, 'err');
+    return undefined;
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('is-busy');
+  }
+}
+
+const fmtDate = (iso) =>
+  iso ? new Date(iso).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+
+function chime() {
+  if (!state.settings.sound) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const play = (freq, at, dur) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, ctx.currentTime + at);
+      g.gain.exponentialRampToValueAtTime(0.35, ctx.currentTime + at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + at + dur);
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + at);
+      o.stop(ctx.currentTime + at + dur + 0.05);
+    };
+    play(880, 0, 0.35);
+    play(1175, 0.18, 0.45);
+    play(1568, 0.36, 0.6);
+    setTimeout(() => ctx.close(), 1500);
+  } catch {
+    /* audio not available */
+  }
+}
+
+function guessFor(o) {
+  if (o.bhArea) return { area: o.bhArea, confident: true, saved: true };
+  return A.guessArea(state.parsedAreas, {
+    province: o.province,
+    provinceCode: o.provinceCode,
+    city: o.city,
+    address: S.fullAddress(o),
+  });
+}
+
+// ---------------- area combobox ----------------
+function areaCombo({ value, unsure, onSelect }) {
+  const wrap = document.createElement('div');
+  wrap.className = 'combo' + (unsure ? ' unsure' : '');
+  wrap.innerHTML = `<span class="flag" aria-hidden="true"></span><input type="text" />`;
+  const input = $('input', wrap);
+  input.value = (value || '').trim();
+  input.title = unsure ? 'تخمين غير مؤكد — راجع المنطقة' : '';
+  let list = null;
+  let items = [];
+  let hl = 0;
+  let current = value || '';
+
+  const close = () => {
+    if (list) list.remove();
+    list = null;
+    input.value = (current || '').trim();
+  };
+  const draw = () => {
+    items = A.searchAreas(state.parsedAreas, input.value === (current || '').trim() ? '' : input.value, 80);
+    if (!list) {
+      list = document.createElement('div');
+      list.className = 'list';
+      wrap.appendChild(list);
+    }
+    const r = input.getBoundingClientRect();
+    list.style.top = r.bottom + 2 + 'px';
+    list.style.left = r.left + 'px';
+    list.style.width = Math.max(r.width, 300) + 'px';
+    list.innerHTML = items.length
+      ? items.map((a, i) => `<div data-i="${i}" class="${i === hl ? 'hl' : ''}">${esc(a.trim())}</div>`).join('')
+      : '<div class="none">مفيش نتايج</div>';
+  };
+  const pick = (i) => {
+    const a = items[i];
+    if (!a) return;
+    current = a;
+    wrap.classList.remove('unsure');
+    // flag is drawn in CSS from the .unsure state
+    close();
+    onSelect(a, wrap);
+  };
+  input.addEventListener('focus', () => { hl = 0; input.select(); draw(); });
+  input.addEventListener('input', () => { hl = 0; draw(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { hl = Math.min(hl + 1, items.length - 1); draw(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { hl = Math.max(hl - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === 'Enter') { pick(hl); input.blur(); e.preventDefault(); }
+    else if (e.key === 'Escape') { input.blur(); }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+  wrap.addEventListener('mousedown', (e) => {
+    const d = e.target.closest('[data-i]');
+    if (d) { e.preventDefault(); pick(+d.dataset.i); input.blur(); }
+  });
+  wrap.addEventListener('click', (e) => e.stopPropagation());
+  wrap.setValue = (v) => { current = v; input.value = (v || '').trim(); };
+  return wrap;
+}
+
+// ---------------- orders list ----------------
+function upsertOrders(list) {
+  for (const o of list) state.orders.set(o.id, o);
+  renderOrders();
+  if (state.openId && list.some((o) => o.id === state.openId)) renderDrawer();
+  if ($('#view-export').classList.contains('active')) renderExport();
+}
+
+function filteredOrders() {
+  const q = A.normalizeArabic(state.search);
+  const qDigits = state.search.replace(/\D/g, '');
+  const all = [...state.orders.values()].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  return all.filter((o) => {
+    if (state.filter !== 'all' && S.orderStatus(o) !== state.filter) return false;
+    if (!q) return true;
+    const hay = A.normalizeArabic([o.name, o.customerName, o.city, o.province, o.address1, S.itemsSummary(o), o.tags.join(' ')].join(' '));
+    if (hay.includes(q)) return true;
+    return qDigits.length >= 3 && (S.localPhone(o.phone).includes(qDigits) || S.orderNumber(o).includes(qDigits));
+  });
+}
+
+function renderTabs() {
+  const counts = { awaiting: 0, deposit: 0, shipped: 0, cancelled: 0, all: state.orders.size };
+  for (const o of state.orders.values()) counts[S.orderStatus(o)]++;
+  const step = (k) =>
+    `<button data-f="${k}" class="step ${k}${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">
+      <span class="n num">${counts[k]}</span><span class="l">${S.STATUS[k]}</span></button>`;
+  const side = (k, l) =>
+    `<button data-f="${k}" class="side${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">${l} <span class="num">${counts[k]}</span></button>`;
+  $('#statusTabs').innerHTML =
+    `<div class="steps">${step('awaiting')}<i class="link"></i>${step('deposit')}<i class="link"></i>${step('shipped')}</div>
+     <div class="sides">${side('cancelled', S.STATUS.cancelled)}${side('all', 'الكل')}</div>`;
+}
+
+function renderOrders() {
+  renderTabs();
+  const rows = filteredOrders();
+  $('#ordersEmpty').classList.toggle('hidden', rows.length > 0);
+  $('#ordersBody').innerHTML = rows
+    .map((o) => {
+      const st = S.orderStatus(o);
+      const dep = S.depositAmount(o);
+      const exported = o.tags.some((t) => t.toLowerCase() === 'bh-exported');
+      return `<tr data-id="${esc(o.id)}" class="${state.newIds.has(o.id) ? 'new' : ''}">
+        <td class="chk"><input type="checkbox" data-chk="${esc(o.id)}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
+        <td><span class="ordname">${esc(o.name)}</span>${o.tags.includes('whatsapp-order') ? ' <span class="srcchip">رسايل</span>' : ''}</td>
+        <td class="num muted">${esc(fmtDate(o.createdAt))}</td>
+        <td class="clip" title="${esc([o.customerName, [o.city, o.province].filter(Boolean).join(' - ')].filter(Boolean).join('\n'))}"><span class="who">${esc(o.customerName) || '—'}</span><span class="where">${esc(o.city)}</span></td>
+        <td class="num" dir="ltr">${esc(S.localPhone(o.phone))}</td>
+        <td class="num">${S.pieceCount(o)}</td>
+        <td class="num">${esc(S.money(o.total))}</td>
+        <td class="num muted">${dep ? esc(S.money(dep)) : S.isFullyPaid(o) ? 'مدفوع' : '—'}</td>
+        <td class="status"><span class="badge ${st}">${S.STATUS[st]}</span>${exported ? '<span class="bh-done" title="اتصدّر لبلاك هورس"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg></span>' : ''}</td>
+      </tr>`;
+    })
+    .join('');
+  const visibleIds = rows.map((o) => o.id);
+  $('#checkAll').checked = visibleIds.length > 0 && visibleIds.every((id) => state.selected.has(id));
+  renderBulk();
+}
+
+function renderBulk() {
+  for (const id of [...state.selected]) if (!state.orders.has(id)) state.selected.delete(id);
+  $('#bulkbar').classList.toggle('hidden', state.selected.size === 0);
+  $('#bulkCount').textContent = `${state.selected.size} أوردر مختار`;
+}
+
+// ---------------- drawer ----------------
+function openDrawer(id) {
+  state.openId = id;
+  state.newIds.delete(id);
+  renderDrawer();
+  $('#drawer').classList.remove('hidden');
+  $('#drawerBackdrop').classList.remove('hidden');
+}
+
+function closeDrawer() {
+  state.openId = null;
+  $('#drawer').classList.add('hidden');
+  $('#drawerBackdrop').classList.add('hidden');
+}
+
+function renderDrawer() {
+  const o = state.orders.get(state.openId);
+  if (!o) return closeDrawer();
+  const st = S.orderStatus(o);
+  const dep = S.depositAmount(o);
+  const expected = S.expectedDeposit(o, state.settings.depositPerPiece || 200);
+  const g = guessFor(o);
+  const d = $('#drawer');
+  d.innerHTML = `
+    <header>
+      <h2>${esc(o.name)}</h2><span class="badge ${st}">${S.STATUS[st]}</span>
+      <button class="ghost icon close" id="dClose" aria-label="قفل"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </header>
+    <div class="body">
+      <div class="card">
+        <h3>العميل</h3>
+        <dl class="kv">
+          <dt>الاسم</dt><dd>${esc(o.customerName)}</dd>
+          <dt>الموبايل</dt><dd dir="ltr" style="text-align:right">${esc(S.localPhone(o.phone))}</dd>
+          <dt>العنوان</dt><dd>${esc(S.fullAddress(o))}</dd>
+          <dt>المدينة</dt><dd>${esc([o.city, o.province].filter(Boolean).join(' - '))}</dd>
+          <dt>التاريخ</dt><dd>${esc(fmtDate(o.createdAt))}</dd>
+          ${o.note ? `<dt>ملاحظة</dt><dd>${esc(o.note)}</dd>` : ''}
+        </dl>
+      </div>
+      <div class="card">
+        <h3>المنتجات (${S.pieceCount(o)} قطعة)</h3>
+        <div class="items">${o.items
+          .map((i) => `<div><span>${esc(S.itemLine(i))} × ${i.quantity}</span><span class="num">${esc(S.money(i.price * i.quantity))}</span></div>`)
+          .join('')}
+          <div><span>الشحن</span><span class="num">${esc(S.money(o.shipping))}</span></div>
+          <div><b>الإجمالي</b><b class="num">${esc(S.money(o.total))}</b></div>
+          <div><span>العربون المدفوع</span><span class="num">${dep ? esc(S.money(dep)) : '—'}</span></div>
+          <div><b>المطلوب تحصيله</b><b class="num">${esc(S.money(S.codAmount(o)))}</b></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>العربون</h3>
+        <div class="deposit-row">
+          <input type="number" min="1" id="dDeposit" value="${dep || expected}" ${o.cancelledAt ? 'disabled' : ''} />
+          <button class="ok" id="dDepositBtn" ${o.cancelledAt ? 'disabled' : ''}>${dep ? 'تعديل العربون' : 'تم دفع العربون'}</button>
+        </div>
+        <p class="hint">${state.settings.depositPerPiece || 200} × ${S.pieceCount(o)} قطعة = ${expected}. التاج بيتضاف كـ deposit-المبلغ (مش بيتشال تاج قديم).</p>
+      </div>
+      <div class="card">
+        <h3>منطقة بلاك هورس ${g.saved ? '<span class="badge small">محفوظة</span>' : '<span class="badge small">تخمين</span>'}</h3>
+        <div id="dArea"></div>
+      </div>
+      <div class="card">
+        <h3>إجراءات</h3>
+        <div class="btnrow">
+          <button class="wa" id="dWa">رسالة التأكيد على واتساب</button>
+          <button id="dLabel">طباعة البوليصة</button>
+          ${st === 'deposit' ? '<button class="primary" id="dShip">تم الشحن</button>' : ''}
+        </div>
+      </div>
+      <div class="card">
+        <h3>التاجات</h3>
+        <div class="tagslist">${o.tags.map((t) => `<span>${esc(t)}</span>`).join('') || '—'}</div>
+      </div>
+    </div>`;
+
+  $('#dArea', d).appendChild(
+    areaCombo({
+      value: g.area,
+      unsure: !g.confident,
+      onSelect: async (area, el) => {
+        try {
+          const fresh = await api('setArea', o.id, area);
+          upsertOrders([fresh]);
+          toast('اتحفظت المنطقة على Shopify ✓', 'ok');
+        } catch (e) {
+          toast(e.message, 'err');
+          el.setValue(g.area);
+        }
+      },
+    })
+  );
+  $('#dClose', d).onclick = closeDrawer;
+  $('#dDepositBtn', d).onclick = (e) =>
+    busy(e.target, async () => {
+      const amount = Number($('#dDeposit', d).value);
+      const fresh = await api('markDeposit', o.id, amount);
+      upsertOrders([fresh]);
+      toast(`اتسجل عربون ${amount} على ${o.name} ✓`, 'ok');
+    });
+  $('#dWa', d).onclick = (e) =>
+    busy(e.target, async () => {
+      const r = await api('openWhatsApp', o.id);
+      toast(r && r.textInLink === false
+        ? 'اتفتح شات العميل، والرسالة اتنسخت — الصقيها (Ctrl+V) وابعتي'
+        : 'اتفتح واتساب بالرسالة، ونسخة منها اتنسخت كمان', 'ok');
+    });
+  $('#dLabel', d).onclick = (e) => busy(e.target, () => api('printLabels', [o.id]));
+  const ship = $('#dShip', d);
+  if (ship)
+    ship.onclick = (e) => {
+      if (!confirm(`تأكيد شحن ${o.name}؟`)) return;
+      busy(e.target, async () => {
+        upsertOrders([await api('markShipped', o.id)]);
+        toast(`${o.name} اتعلّم إنه اتشحن ✓`, 'ok');
+      });
+    };
+}
+
+// ---------------- export view ----------------
+function exportCandidates() {
+  const withShipped = $('#exShipped').checked;
+  return [...state.orders.values()]
+    .filter((o) => {
+      const st = S.orderStatus(o);
+      if (o.cancelledAt || o.tags.some((t) => t.toLowerCase() === 'bh-exported')) return false;
+      return st === 'deposit' || (withShipped && st === 'shipped') || (state.exPreselect && state.exPreselect.has(o.id));
+    })
+    .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+}
+
+function exRow(o) {
+  if (!state.ex.has(o.id)) {
+    const g = guessFor(o);
+    state.ex.set(o.id, {
+      checked: state.exPreselect ? state.exPreselect.has(o.id) : true,
+      area: g.area,
+      unsure: !g.confident,
+      value: S.codAmount(o),
+      notes: state.settings.bhNotes || '',
+      phone: '',
+    });
+  }
+  return state.ex.get(o.id);
+}
+
+function renderExport() {
+  const list = exportCandidates();
+  $('#exEmpty').classList.toggle('hidden', list.length > 0);
+  const body = $('#exBody');
+  body.innerHTML = '';
+  for (const o of list) {
+    const r = exRow(o);
+    const tr = document.createElement('tr');
+    const issues = state.exIssues.get(o.id);
+    if (issues) tr.className = 'needs-fix';
+    const phone = S.localPhone(o.phone);
+    tr.innerHTML = `
+      <td class="chk"><input type="checkbox" ${r.checked ? 'checked' : ''} data-k="checked"></td>
+      <td><span class="ordname">${esc(o.name)}</span><div class="src">${esc(fmtDate(o.createdAt))}</div>${issues ? `<div class="fixnote">${esc(issues.join('، '))}</div>` : ''}</td>
+      <td>${esc(o.customerName)}${phone
+        ? `<div class="src" dir="ltr" style="text-align:right">${esc(phone)}</div>`
+        : `<input class="phone" dir="ltr" placeholder="الموبايل ناقص" value="${esc(r.phone)}" data-k="phone">`}<div class="src">${esc([o.city, o.province].filter(Boolean).join(' - '))}</div></td>
+      <td class="content-cell">${esc(S.itemsSummary(o))}</td>
+      <td class="num">${S.pieceCount(o)}</td>
+      <td class="area"></td>
+      <td><input class="cod num" type="number" min="0" value="${r.value}" data-k="value"><div class="src">${esc(S.money(o.total))} − ${S.depositAmount(o)}</div></td>
+      <td><input class="notes" value="${esc(r.notes)}" data-k="notes"></td>`;
+    $('.area', tr).appendChild(
+      areaCombo({ value: r.area, unsure: r.unsure, onSelect: (a) => { r.area = a; r.unsure = false; if (state.exIssues.has(o.id)) recheckRow(o, r, tr); } })
+    );
+    tr.addEventListener('input', (e) => {
+      const k = e.target.dataset.k;
+      if (!k) return;
+      r[k] = k === 'checked' ? e.target.checked : e.target.value;
+      if (k === 'checked') syncExAll();
+      if (state.exIssues.has(o.id) && k !== 'checked') recheckRow(o, r, tr);
+    });
+    tr.dataset.id = o.id;
+    body.appendChild(tr);
+  }
+  syncExAll();
+}
+
+function recheckRow(o, r, tr) {
+  const areaSet = new Set(state.parsedAreas.map((a) => a.full));
+  const [p] = S.exportProblems([{ id: o.id, name: o.name, area: r.area, phone: r.phone, value: r.value }], state.orders, areaSet);
+  if (p) {
+    state.exIssues.set(o.id, p.issues);
+    const note = $('.fixnote', tr);
+    if (note) note.textContent = p.issues.join('، ');
+  } else {
+    state.exIssues.delete(o.id);
+    tr.classList.remove('needs-fix');
+    const note = $('.fixnote', tr);
+    if (note) note.remove();
+  }
+}
+
+function syncExAll() {
+  const list = exportCandidates();
+  $('#exAll').checked = list.length > 0 && list.every((o) => exRow(o).checked);
+  const n = list.filter((o) => exRow(o).checked).length;
+  $('#exRun').textContent = `تصدير ${n} أوردر`;
+}
+
+async function runExport(btn) {
+  const list = exportCandidates().filter((o) => exRow(o).checked);
+  if (!list.length) return toast('اختار أوردرات الأول', 'err');
+  const draft = list.map((o) => {
+    const r = exRow(o);
+    return { id: o.id, name: o.name, area: r.area, phone: r.phone, value: r.value };
+  });
+  const areaSet = new Set(state.parsedAreas.map((a) => a.full));
+  const problems = S.exportProblems(draft, state.orders, areaSet);
+  state.exIssues = new Map(problems.map((p) => [p.id, p.issues]));
+  if (problems.length) {
+    renderExport();
+    toast('مش هينفع أصدّر قبل ما تصلّحي:\n' + problems.map((p) => `${p.name}: ${p.issues.join('، ')}`).join('\n'), 'err');
+    const first = $('#exBody tr.needs-fix');
+    if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    return;
+  }
+  const unsure = list.filter((o) => exRow(o).unsure);
+  if (unsure.length && !confirm(`فيه ${unsure.length} أوردر منطقتهم تخمين مش مؤكد (العلامة البرتقالي): ${unsure.map((o) => o.name).join('، ')}\nتكمّل التصدير؟`)) return;
+  const rows = list.map((o) => {
+    const r = exRow(o);
+    return { id: o.id, name: o.name, area: r.area, phone: r.phone, value: Number(r.value), notes: r.notes };
+  });
+  await busy(btn, async () => {
+    const res = await api('exportBlackHorse', rows);
+    if (res.canceled) return;
+    for (const id of rows.map((r) => r.id)) state.ex.delete(id);
+    state.exIssues.clear();
+    state.exPreselect = null;
+    let msg = res.exported.length ? `اتصدّر ${res.exported.length} أوردر ✓\n${res.file}` : 'ماتصدّرش ولا أوردر';
+    if (res.skipped.length) msg += `\nاتشال: ${res.skipped.join('، ')}`;
+    toast(msg, res.exported.length ? 'ok' : 'err');
+    renderExport();
+  });
+}
+
+// ---------------- message order form ----------------
+async function loadProducts(force = false) {
+  if (state.products && !force) return;
+  const sel = $('#npProduct');
+  sel.innerHTML = '<option>جاري تحميل المنتجات…</option>';
+  try {
+    state.products = await api('listProducts');
+    sel.innerHTML =
+      '<option value="">— اختار منتج —</option>' +
+      state.products.map((p, i) => `<option value="${i}">${esc(p.title)}</option>`).join('');
+  } catch (e) {
+    sel.innerHTML = '<option>تعذّر تحميل المنتجات</option>';
+    toast(e.message, 'err');
+  }
+  renderOptions();
+}
+
+function currentProduct() {
+  const i = $('#npProduct').value;
+  return i === '' || !state.products ? null : state.products[+i];
+}
+
+function renderOptions() {
+  const p = currentProduct();
+  const box = $('#npOptions');
+  box.innerHTML = '';
+  if (p) {
+    for (const opt of p.options) {
+      const label = document.createElement('label');
+      label.textContent = opt.name;
+      const s = document.createElement('select');
+      s.dataset.opt = opt.name;
+      s.innerHTML = opt.values.map((v) => `<option>${esc(v)}</option>`).join('');
+      s.onchange = renderVariantInfo;
+      label.appendChild(s);
+      box.appendChild(label);
+    }
+  }
+  renderVariantInfo();
+}
+
+function currentVariant() {
+  const p = currentProduct();
+  if (!p) return null;
+  const chosen = Object.fromEntries($$('#npOptions select').map((s) => [s.dataset.opt, s.value]));
+  return p.variants.find((v) => Object.entries(chosen).every(([k, val]) => v.options[k] === val)) || (p.options.length ? null : p.variants[0]);
+}
+
+function renderVariantInfo() {
+  const v = currentVariant();
+  const p = currentProduct();
+  $('#npVariantInfo').textContent = !p ? '' : !v ? 'الاختيار ده مش موجود' : `${S.money(v.price)}${v.available ? '' : ' — مش متاح للبيع'}`;
+}
+
+function renderLines() {
+  $('#npLines').innerHTML = state.lines
+    .map(
+      (l, i) => `<tr><td>${esc(l.title)}${l.variantTitle ? ' - ' + esc(l.variantTitle) : ''}</td>
+      <td class="num">× ${l.quantity}</td><td class="num">${esc(S.money(l.price * l.quantity))}</td>
+      <td><button data-rm="${i}" class="ghost">✕</button></td></tr>`
+    )
+    .join('');
+  renderTotals();
+}
+
+function renderTotals() {
+  const sub = state.lines.reduce((s, l) => s + l.price * l.quantity, 0);
+  const pieces = state.lines.reduce((s, l) => s + l.quantity, 0);
+  const ship = Number($('#ncShipping').value) || 0;
+  const dep = (state.settings.depositPerPiece || 200) * pieces;
+  $('#ncTotals').innerHTML = `
+    المنتجات (${pieces} قطعة) <b>${esc(S.money(sub))}</b><br>
+    الشحن <b>${esc(S.money(ship))}</b><br>
+    الإجمالي <b>${esc(S.money(sub + ship))}</b><br>
+    العربون المطلوب <b>${esc(S.money(dep))}</b>`;
+}
+
+function resetForm() {
+  state.lines = [];
+  for (const id of ['ncName', 'ncPhone', 'ncAddress', 'ncCity', 'ncDeposit', 'ncNote']) $('#' + id).value = '';
+  $('#ncShipping').value = state.settings.defaultShipping ?? '';
+  renderLines();
+}
+
+async function createOrder(btn) {
+  const form = {
+    lines: state.lines.map((l) => ({ variantId: l.variantId, quantity: l.quantity })),
+    name: $('#ncName').value,
+    phone: $('#ncPhone').value,
+    address: $('#ncAddress').value,
+    city: $('#ncCity').value,
+    provinceCode: $('#ncProvince').value,
+    shipping: $('#ncShipping').value,
+    deposit: $('#ncDeposit').value,
+    note: $('#ncNote').value,
+  };
+  if (!confirm('إنشاء الأوردر في Shopify؟')) return;
+  await busy(btn, async () => {
+    const res = await api('createMessageOrder', form);
+    upsertOrders([res.order]);
+    if (res.financialStatus === 'PAID') toast(`تنبيه: ${res.orderName} ظاهر مدفوع في Shopify — راجعه`, 'err');
+    toast(`اتعمل الأوردر ${res.orderName} ✓`, 'ok');
+    resetForm();
+    showView('orders');
+    openDrawer(res.order.id);
+  });
+}
+
+// ---------------- settings ----------------
+function fillSettings() {
+  const s = state.settings;
+  $('#sDomain').value = s.storeDomain || '';
+  $('#sApiVersion').value = s.apiVersion || '';
+  $('#sAuthMode').value = s.authMode || 'client';
+  $('#sClientId').value = s.clientId || '';
+  $('#sClientSecret').value = '';
+  $('#sClientSecret').placeholder = s.clientSecretSet ? '•••••• (محفوظ)' : '';
+  $('#sAdminToken').value = '';
+  $('#sAdminToken').placeholder = s.adminTokenSet ? '•••••• (محفوظ)' : 'shpat_...';
+  $('#sDeposit').value = s.depositPerPiece;
+  $('#sShipping').value = s.defaultShipping;
+  $('#sSender').value = s.senderName || '';
+  $('#sWhatsapp').value = s.whatsappNumber || '';
+  $('#sPayment').value = s.paymentNumber || '';
+  $('#sBhNotes').value = s.bhNotes || '';
+  $('#sSound').checked = !!s.sound;
+  loadLoginItem();
+  toggleAuthFields();
+}
+
+async function loadLoginItem() {
+  try {
+    const li = await api('getLoginItem');
+    $('#sLogin').checked = li.openAtLogin;
+    $('#sLogin').disabled = !li.supported;
+    $('#sLoginNA').classList.toggle('hidden', li.supported);
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+function toggleAuthFields() {
+  const token = $('#sAuthMode').value === 'token';
+  $('#sTokenFields').classList.toggle('hidden', !token);
+  $('#sClientFields').classList.toggle('hidden', token);
+}
+
+async function saveSettings(btn) {
+  await busy(btn, async () => {
+    state.settings = await api('saveSettings', {
+      storeDomain: $('#sDomain').value,
+      apiVersion: $('#sApiVersion').value,
+      authMode: $('#sAuthMode').value,
+      clientId: $('#sClientId').value,
+      clientSecret: $('#sClientSecret').value,
+      adminToken: $('#sAdminToken').value,
+      depositPerPiece: $('#sDeposit').value,
+      defaultShipping: $('#sShipping').value,
+      senderName: $('#sSender').value,
+      whatsappNumber: $('#sWhatsapp').value,
+      paymentNumber: $('#sPayment').value,
+      bhNotes: $('#sBhNotes').value,
+      sound: $('#sSound').checked,
+    });
+    fillSettings();
+    toast('اتحفظت الإعدادات ✓', 'ok');
+  });
+}
+
+// ---------------- navigation ----------------
+function showView(name) {
+  $$('.sidebar nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
+  if (name === 'export') renderExport();
+  if (name === 'new') { loadProducts(); renderTotals(); }
+  if (name === 'settings') fillSettings();
+}
+
+// ---------------- wiring ----------------
+function wire() {
+  $$('.sidebar nav button').forEach((b) => (b.onclick = () => showView(b.dataset.view)));
+
+  $('#statusTabs').onclick = (e) => {
+    const b = e.target.closest('[data-f]');
+    if (!b) return;
+    state.filter = b.dataset.f;
+    renderOrders();
+  };
+  $('#search').oninput = (e) => { state.search = e.target.value; renderOrders(); };
+  $('#refresh').onclick = (e) => busy(e.target, async () => upsertOrders(await api('refreshOrders')));
+
+  $('#ordersBody').onclick = (e) => {
+    const chk = e.target.closest('[data-chk]');
+    if (chk) {
+      if (chk.checked) state.selected.add(chk.dataset.chk);
+      else state.selected.delete(chk.dataset.chk);
+      renderBulk();
+      return;
+    }
+    const tr = e.target.closest('tr[data-id]');
+    if (tr) openDrawer(tr.dataset.id);
+  };
+  $('#checkAll').onchange = (e) => {
+    for (const o of filteredOrders()) e.target.checked ? state.selected.add(o.id) : state.selected.delete(o.id);
+    renderOrders();
+  };
+  $('#bulkClear').onclick = () => { state.selected.clear(); renderOrders(); };
+  $('#bulkLabels').onclick = (e) => busy(e.target, () => api('printLabels', [...state.selected]));
+  $('#bulkExport').onclick = () => {
+    state.exPreselect = new Set(state.selected);
+    state.ex.clear();
+    showView('export');
+  };
+
+  $('#drawerBackdrop').onclick = closeDrawer;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.openId) closeDrawer(); });
+
+  $('#exShipped').onchange = renderExport;
+  $('#exAll').onchange = (e) => {
+    for (const o of exportCandidates()) exRow(o).checked = e.target.checked;
+    renderExport();
+  };
+  $('#exRun').onclick = (e) => runExport(e.target);
+
+  $('#npProduct').onchange = renderOptions;
+  $('#npAdd').onclick = () => {
+    const p = currentProduct();
+    const v = currentVariant();
+    const qty = Math.max(1, parseInt($('#npQty').value, 10) || 1);
+    if (!p || !v) return toast('اختار منتج ومقاس/لون موجود', 'err');
+    const existing = state.lines.find((l) => l.variantId === v.id);
+    if (existing) existing.quantity += qty;
+    else state.lines.push({ variantId: v.id, title: p.title, variantTitle: v.title === 'Default Title' ? '' : v.title, price: v.price, quantity: qty });
+    $('#npQty').value = 1;
+    renderLines();
+  };
+  $('#npLines').onclick = (e) => {
+    const b = e.target.closest('[data-rm]');
+    if (b) { state.lines.splice(+b.dataset.rm, 1); renderLines(); }
+  };
+  $('#ncShipping').oninput = renderTotals;
+  $('#ncProvince').innerHTML = PROVINCES.map(([c, n]) => `<option value="${c}">${n}</option>`).join('');
+  $('#ncCreate').onclick = (e) => createOrder(e.target);
+
+  $('#sAuthMode').onchange = toggleAuthFields;
+  $('#sLogin').onchange = async (e) => {
+    const want = e.target.checked;
+    try {
+      const li = await api('setLoginItem', want);
+      e.target.checked = li.openAtLogin;
+      toast(li.openAtLogin ? 'هيفتح لوحده مع تشغيل الجهاز ✓' : 'مش هيفتح لوحده مع تشغيل الجهاز', 'ok');
+    } catch (err) {
+      e.target.checked = !want;
+      toast(err.message, 'err');
+    }
+  };
+  $('#sSave').onclick = (e) => saveSettings(e.target);
+  $('#sTest').onclick = (e) =>
+    busy(e.target, async () => {
+      const shop = await api('testConnection');
+      toast(`متصل بـ ${shop.name} (${shop.myshopifyDomain}) — العملة ${shop.currencyCode} ✓`, 'ok');
+    });
+  $('#sSoundTest').onclick = () => { const s = state.settings.sound; state.settings.sound = true; chime(); state.settings.sound = s; };
+
+  window.satr.onOrdersUpdated((orders) => upsertOrders(orders));
+  window.satr.onNewOrders((ids) => {
+    ids.forEach((id) => state.newIds.add(id));
+    chime();
+    renderOrders();
+  });
+  window.satr.onOpenOrder((id) => { showView('orders'); openDrawer(id); });
+  window.satr.onSyncStatus((s) => {
+    const el = $('#sync');
+    el.classList.toggle('ok', s.ok);
+    el.classList.toggle('err', !s.ok);
+    $('#syncText').textContent = s.ok
+      ? `متزامن · ${new Date(s.at).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })} · ${s.count} أوردر`
+      : `خطأ في المزامنة: ${s.error}`;
+  });
+}
+
+async function init() {
+  wire();
+  try {
+    state.settings = await api('getSettings');
+    state.parsedAreas = A.parseAreas(await api('listAreas'));
+    upsertOrders(await api('listOrders'));
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  const configured = state.settings.authMode === 'token' ? state.settings.adminTokenSet : state.settings.clientId && state.settings.clientSecretSet;
+  if (!configured) {
+    showView('settings');
+    toast('أهلاً! حط بيانات Shopify الأول عشان الأوردرات تظهر', '');
+    $('#syncText').textContent = 'مش متصل — كمّل الإعدادات';
+  }
+  resetForm();
+}
+
+init();

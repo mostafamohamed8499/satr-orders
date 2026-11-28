@@ -1,0 +1,430 @@
+/* Logic tests on sample data: node test/run-tests.js
+ * Writes sample outputs to test/out/ (sample-blackhorse.xlsx, sample-labels.html, sample-whatsapp.txt). */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const JSZip = require('jszip');
+const A = require('../src/shared/areas');
+const O = require('../src/shared/orders');
+const { buildBlackHorseWorkbook } = require('../src/main/bhExport');
+const { normalizeOrder } = require('../src/main/shopify');
+
+const ROOT = path.join(__dirname, '..');
+const OUT = path.join(__dirname, 'out');
+fs.mkdirSync(OUT, { recursive: true });
+
+let passed = 0;
+let skipped = 0;
+
+// ---- LibreOffice helpers (Black Horse round-trip check) ----
+const { execFileSync } = require('child_process');
+const os = require('os');
+function findSoffice() {
+  const candidates = [
+    process.env.SOFFICE,
+    '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+    'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+    'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+  ].filter(Boolean);
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  try {
+    return execFileSync(process.platform === 'win32' ? 'where' : 'which', ['soffice'], { encoding: 'utf8' }).split(/\r?\n/)[0].trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Open the workbook in LibreOffice headless, re-save it as xlsx, and read back what LibreOffice understood. */
+async function libreOfficeRoundTrip(soffice, buf) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'satr-lo-'));
+  const input = path.join(dir, 'in.xlsx');
+  fs.writeFileSync(input, buf);
+  const profile = 'file://' + (process.platform === 'win32' ? '/' : '') + path.join(dir, 'profile').replace(/\\/g, '/');
+  execFileSync(soffice, ['--headless', '--norestore', `-env:UserInstallation=${profile}`, '--convert-to', 'xlsx:Calc MS Excel 2007 XML', '--outdir', path.join(dir, 'out'), input], { timeout: 180000, stdio: 'pipe' });
+  const outFile = path.join(dir, 'out', 'in.xlsx');
+  if (!fs.existsSync(outFile)) throw new Error('LibreOffice did not produce an output file');
+  const z = await JSZip.loadAsync(fs.readFileSync(outFile));
+  const decode = (t) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+  const sstXml = z.file('xl/sharedStrings.xml') ? await z.file('xl/sharedStrings.xml').async('string') : '';
+  const sst = [...sstXml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => decode([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join('')));
+  // map sheet name → file through workbook rels
+  const wb = await z.file('xl/workbook.xml').async('string');
+  const rels = await z.file('xl/_rels/workbook.xml.rels').async('string');
+  const sheetFile = (name) => {
+    const rid = new RegExp(`<sheet [^>]*name="${name}"[^>]*r:id="([^"]+)"`).exec(wb)[1];
+    const target = new RegExp(`Id="${rid}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${rid}"`).exec(rels);
+    return 'xl/' + (target[1] || target[2]).replace(/^\/?xl\//, '');
+  };
+  const cellText = (xml, col) => {
+    const out = {};
+    for (const m of xml.matchAll(new RegExp(`<c r="${col}(\\d+)"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)`, 'g'))) {
+      const attrs = m[2] || '';
+      const inner = m[3] || '';
+      let v = null;
+      if (/t="s"/.test(attrs)) v = sst[+/<v>(\d+)<\/v>/.exec(inner)[1]];
+      else if (/t="inlineStr"/.test(attrs)) v = decode(/<t[^>]*>([\s\S]*?)<\/t>/.exec(inner)[1]);
+      else if (/<v>/.test(inner)) v = /<v>([^<]*)<\/v>/.exec(inner)[1];
+      out[+m[1]] = v;
+    }
+    return out;
+  };
+  const s1 = await z.file(sheetFile('Sheet1')).async('string');
+  const s2 = await z.file(sheetFile('AreasView')).async('string');
+  const dv = /<dataValidation ([^>]*)>([\s\S]*?)<\/dataValidation>/.exec(s1);
+  const attrs = dv ? Object.fromEntries([...dv[1].matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]])) : {};
+  const formula = dv ? decode((/<formula1>([\s\S]*?)<\/formula1>/.exec(dv[2]) || [])[1] || '') : '';
+  fs.rmSync(dir, { recursive: true, force: true });
+  return {
+    validation: dv ? { type: attrs.type, sqref: attrs.sqref, showDropDown: attrs.showDropDown, formula } : null,
+    areaColumn: cellText(s1, 'F'),
+    areasList: Object.entries(cellText(s2, 'A')).filter(([r]) => +r >= 2).map(([, v]) => v),
+  };
+}
+let failed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log('  ✓', name);
+  } catch (e) {
+    failed++;
+    console.log('  ✗', name, '\n     ', e.message);
+  }
+}
+
+const AREAS = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/areas.json'), 'utf8'));
+const P = A.parseAreas(AREAS);
+
+// A Shopify-shaped order, as the GraphQL API returns it.
+const rawOrder = (over = {}) => ({
+  id: 'gid://shopify/Order/1',
+  legacyResourceId: '1',
+  name: '#1023',
+  createdAt: '2026-11-27T10:00:00Z',
+  updatedAt: '2026-11-27T10:05:00Z',
+  cancelledAt: null,
+  displayFinancialStatus: 'PENDING',
+  displayFulfillmentStatus: 'UNFULFILLED',
+  tags: [],
+  note: '',
+  phone: null,
+  email: '',
+  sourceName: 'web',
+  currentTotalPriceSet: { shopMoney: { amount: '1270.0', currencyCode: 'EGP' } },
+  totalShippingPriceSet: { shopMoney: { amount: '70.0' } },
+  shippingAddress: {
+    name: 'منى أحمد', firstName: 'منى', lastName: 'أحمد', phone: '+201001234567',
+    address1: 'شارع عباس العقاد عمارة 5', address2: 'الدور 3', city: 'مدينة نصر', province: 'Cairo', provinceCode: 'C', countryCodeV2: 'EG',
+  },
+  billingAddress: null,
+  lineItems: { nodes: [
+    { title: 'خمار شيفون', variantTitle: 'أسود / طويل', quantity: 2, currentQuantity: 2, sku: 'KH-1', originalUnitPriceSet: { shopMoney: { amount: '400' } } },
+    { title: 'إسدال صلاة', variantTitle: 'Default Title', quantity: 1, currentQuantity: 1, sku: 'IS-1', originalUnitPriceSet: { shopMoney: { amount: '400' } } },
+  ] },
+  bhArea: null,
+  paymentTerms: null,
+  ...over,
+});
+
+(async () => {
+  console.log('\nAreas');
+  await test('1,387 areas, all " ( المحافظة ) المنطقة" with a leading space', () => {
+    assert.strictEqual(AREAS.length, 1387);
+    for (const a of AREAS) assert.ok(/^ \(\s+.+?\s+\) /.test(a), JSON.stringify(a));
+  });
+  await test('normalization أ/إ/آ→ا, ة→ه, ى→ي', () => {
+    assert.strictEqual(A.normalizeArabic('أإآ ة ى'), 'ااا ه ي');
+    assert.strictEqual(A.normalizeArabic('  المعادى  الجديدة '), 'المعادي الجديده');
+  });
+  const cases = [
+    [{ province: 'Cairo', provinceCode: 'C', city: 'مدينة نصر', address: 'شارع عباس العقاد' }, ' ( القاهرة ) مدينة نصر'],
+    [{ province: 'Cairo', provinceCode: 'C', city: 'Nasr City', address: 'Abbas el Akkad' }, ' ( القاهرة ) مدينة نصر'],
+    [{ province: 'Giza', provinceCode: 'GZ', city: 'فيصل', address: 'ش الملك فيصل' }, ' ( الجيزة ) فيصل'],
+    [{ province: 'Giza', provinceCode: 'GZ', city: 'الشيخ زايد', address: 'الحي 16' }, ' ( اطراف القاهرة و الجيزة ) الشيخ زايد'],
+    [{ province: 'Cairo', provinceCode: 'C', city: 'التجمع', address: 'التجمع الاول شارع 90' }, ' ( اطراف القاهرة و الجيزة ) التجمع الاول'],
+    [{ province: 'Cairo', provinceCode: 'C', city: 'مصر الجديدة', address: 'روكسي' }, ' ( القاهرة ) مصر الجديده'],
+    [{ province: 'Alexandria', provinceCode: 'ALX', city: 'سموحه', address: '' }, ' ( الاسكندرية ) سموحة'],
+    [{ province: 'Dakahlia', provinceCode: 'DK', city: 'المنصوره', address: 'ش الجمهورية' }, ' ( الدقهليه ) المنصورة'],
+    [{ province: 'Al Sharqia', provinceCode: 'SHR', city: 'العاشر من رمضان', address: '' }, ' ( الشرقية ) العاشر من الرمضان'],
+    [{ province: 'Qalyubia', provinceCode: 'KB', city: 'بنها', address: '' }, ' ( القليوبية ) بنها'],
+    [{ province: 'Giza', provinceCode: 'GZ', city: 'الجيزة', address: 'الهرم ش العريش' }, ' ( الجيزة ) الهرم'],
+    [{ province: 'Red Sea', provinceCode: 'BA', city: 'الغردقة', address: '' }, ' ( البحر الاحمر ) الغردقة'],
+  ];
+  for (const [input, expected] of cases) {
+    await test(`guess ${input.city} / ${input.address || '-'} → ${expected.trim()}`, () => {
+      const g = A.guessArea(P, input);
+      assert.strictEqual(g.area, expected);
+      assert.ok(AREAS.includes(g.area), 'result must be an exact AreasView entry');
+    });
+  }
+  await test('unknown city falls back to the governorate, flagged unsure', () => {
+    const g = A.guessArea(P, { province: 'Cairo', provinceCode: 'C', city: 'القاهرة', address: 'شارع 9' });
+    assert.strictEqual(g.area, ' ( القاهرة ) القاهرة');
+    assert.strictEqual(g.confident, false);
+  });
+  await test('dropdown search finds "المعادي" with any alef/yaa spelling', () => {
+    const r1 = A.searchAreas(P, 'المعادى');
+    const r2 = A.searchAreas(P, 'معادي');
+    assert.ok(r1.length >= 5 && r2.length >= r1.length);
+    assert.ok(r1.every((a) => AREAS.includes(a)));
+  });
+
+  console.log('\nOrders');
+  const order = normalizeOrder(rawOrder());
+  await test('normalizeOrder flattens Shopify data', () => {
+    assert.strictEqual(order.customerName, 'منى أحمد');
+    assert.strictEqual(order.items.length, 2);
+    assert.strictEqual(order.items[1].variantTitle, '');
+    assert.strictEqual(order.total, 1270);
+  });
+  await test('status: awaiting → deposit → shipped, cancelled wins', () => {
+    assert.strictEqual(O.orderStatus(order), 'awaiting');
+    assert.strictEqual(O.orderStatus({ ...order, tags: ['deposit-600'] }), 'deposit');
+    assert.strictEqual(O.orderStatus({ ...order, tags: ['deposit-600', 'shipped'] }), 'shipped');
+    assert.strictEqual(O.orderStatus({ ...order, tags: ['deposit-600'], cancelledAt: '2026-11-28T00:00:00Z' }), 'cancelled');
+    assert.strictEqual(O.orderStatus({ ...order, financialStatus: 'PAID' }), 'deposit');
+  });
+  await test('deposit amount reads deposit-<n>; largest wins if several', () => {
+    assert.strictEqual(O.depositAmount({ tags: ['deposit-200', 'deposit-600', 'whatsapp-order'] }), 600);
+    assert.strictEqual(O.depositAmount({ tags: ['Deposit-150.5'] }), 150.5);
+  });
+  await test('pieces, expected deposit, COD = total − deposit', () => {
+    assert.strictEqual(O.pieceCount(order), 3);
+    assert.strictEqual(O.expectedDeposit(order, 200), 600);
+    assert.strictEqual(O.codAmount({ ...order, tags: ['deposit-600'] }), 670);
+    assert.strictEqual(O.codAmount({ ...order, financialStatus: 'PAID' }), 0);
+  });
+  await test('phones: local 01… and international 201…', () => {
+    assert.strictEqual(O.localPhone('+20 100 123 4567'), '01001234567');
+    assert.strictEqual(O.localPhone('٠١٠٠١٢٣٤٥٦٧'), '01001234567');
+    assert.strictEqual(O.localPhone('1001234567'), '01001234567');
+    assert.strictEqual(O.intlPhone('01001234567'), '201001234567');
+  });
+  await test('merchant code = order number without #', () => assert.strictEqual(O.orderNumber(order), '1023'));
+
+  const settings = { depositPerPiece: 200, senderName: 'ستر', whatsappNumber: '01128694391', paymentNumber: '01011628139' };
+  await test('WhatsApp message has number, items, total, address, deposit and rules', () => {
+    const m = O.whatsappMessage(order, settings);
+    fs.writeFileSync(path.join(OUT, 'sample-whatsapp.txt'), m);
+    for (const s of ['#1023', 'خمار شيفون - أسود / طويل × 2', '1270 جنيه', 'مدينة نصر', '600 جنيه', '200 × 3', '24 ساعة',
+      '01011628139', 'سكرين شوت', '7 إلى 15 يوم عمل', 'بدون عربون', 'الاستبدال فقط', 'بدون مصاريف شحن', 'غير مسترد']) {
+      assert.ok(m.includes(s), 'missing: ' + s);
+    }
+    const url = O.whatsappUrl(order, settings);
+    assert.ok(url.startsWith('https://wa.me/201001234567?text='));
+  });
+
+  console.log('\nCode 39 + label');
+  await test('Code 39 patterns: every char has exactly 3 wide elements', () => {
+    for (const [c, p] of Object.entries(O.CODE39)) assert.strictEqual(p.replace(/n/g, '').length, 3, c);
+  });
+  await test('Code 39 known encodings (*, 0, 1, 5, A)', () => {
+    const enc = (c) => O.code39Modules(c).slice(16, 31).replace(/111/g, '11').replace(/000/g, '00');
+    // module strings with wide = 2 for comparison with the published table
+    const tbl = { 0: '101001101101', 1: '110100101011', 5: '110100110101', A: '110101001011' };
+    for (const [c, bits] of Object.entries(tbl)) assert.strictEqual(enc(c), bits, c);
+    assert.ok(O.code39Modules('1023').startsWith('1000101110111010')); // start char *
+  });
+  await test('label document: one A4-landscape page per order with all fields', () => {
+    const o2 = normalizeOrder(rawOrder({ id: 'gid://shopify/Order/2', name: '#1024', tags: ['deposit-200'],
+      lineItems: { nodes: [{ title: 'نقاب', variantTitle: 'كحلي', quantity: 1, currentQuantity: 1, originalUnitPriceSet: { shopMoney: { amount: '350' } } }] },
+      currentTotalPriceSet: { shopMoney: { amount: '420', currencyCode: 'EGP' } } }));
+    const html = O.labelsDocument([{ ...order, tags: ['deposit-600'] }, o2], settings, '28 نوفمبر 2026');
+    fs.writeFileSync(path.join(OUT, 'sample-labels.html'), html);
+    assert.ok(html.includes('size: A4 landscape'));
+    assert.strictEqual((html.match(/<section class="label">/g) || []).length, 2);
+    for (const s of ['ستر', 'HIJAB STORE', 'بوليصة شحن', '#1023', 'class="barcode"', 'منى أحمد', '01001234567',
+      'المبلغ المطلوب تحصيله', '670 جنيه', '220 جنيه', '01128694391', 'عدد القطع', 'المعاينة قبل الدفع', 'الاستبدال فقط', 'الاتصال بالعميل قبل الوصول']) {
+      assert.ok(html.includes(s), 'missing: ' + s);
+    }
+  });
+
+  console.log('\nBlack Horse Excel');
+  const template = fs.readFileSync(path.join(ROOT, 'assets/UploadOrders.xlsx'));
+  const rows = [
+    { code: 1023, sender: 'ستر', name: 'منى أحمد', phone: '01001234567', notes: 'المعاينة قبل الدفع & استبدال فقط <مهم>', area: ' ( القاهرة ) مدينة نصر', address: 'شارع عباس العقاد، مدينة نصر', content: 'خمار شيفون - أسود / طويل × 2 + إسدال صلاة', qty: 3, value: 670 },
+    { code: 1024, sender: 'ستر', name: 'سارة محمود', phone: '01112223334', notes: '', area: ' ( الجيزة ) فيصل', address: 'ش الملك فيصل', content: 'نقاب - كحلي', qty: 1, value: 220 },
+    { code: 1025, sender: 'ستر', name: 'Aya "Q"', phone: '01223334445', notes: 'x', area: ' ( اطراف القاهرة و الجيزة ) الشيخ زايد', address: 'الحي 16', content: 'طرحة', qty: 1, value: 0 },
+  ];
+  const buf = await buildBlackHorseWorkbook(template, rows);
+  const outFile = path.join(OUT, 'sample-blackhorse.xlsx');
+  fs.writeFileSync(outFile, buf);
+  const zip = await JSZip.loadAsync(buf);
+  const orig = await JSZip.loadAsync(template);
+
+  await test('only sheet1.xml and table1.xml changed; every other part identical', async () => {
+    const names = Object.keys(orig.files).filter((n) => !orig.files[n].dir);
+    assert.deepStrictEqual(Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort(), names.sort());
+    for (const n of names) {
+      if (n === 'xl/worksheets/sheet1.xml' || n === 'xl/tables/table1.xml') continue;
+      const a = await orig.file(n).async('nodebuffer');
+      const b = await zip.file(n).async('nodebuffer');
+      assert.ok(a.equals(b), n + ' changed');
+    }
+  });
+  const sheet = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  const table = await zip.file('xl/tables/table1.xml').async('string');
+  await test('dimension, Table1 ref/autoFilter and validation sqref cover all rows', () => {
+    assert.ok(sheet.includes('<dimension ref="A1:J4"/>'));
+    assert.ok(sheet.includes('<xm:sqref>F2:F4</xm:sqref>'));
+    assert.ok(sheet.includes('<xm:f>AreasView!$A:$A</xm:f>'), 'dropdown source kept');
+    assert.ok(/<table [^>]*ref="A1:J4"/.test(table));
+    assert.ok(table.includes('<autoFilter ref="A1:J4"'));
+  });
+  await test('rows written as inlineStr (text) / numbers, header untouched, XML escaped', () => {
+    assert.ok(sheet.includes('<c r="A1" s="1" t="s"><v>0</v></c>'), 'header kept');
+    assert.ok(sheet.includes('<c r="A2" s="1" t="inlineStr"><is><t xml:space="preserve">1023</t></is></c>'), 'merchant code');
+    assert.ok(sheet.includes('<c r="F2" s="1" t="inlineStr"><is><t xml:space="preserve"> ( القاهرة ) مدينة نصر</t></is></c>'));
+    assert.ok(sheet.includes('<c r="D2" s="1" t="inlineStr"><is><t xml:space="preserve">01001234567</t></is></c>'), 'phone kept as text with leading 0');
+    assert.ok(sheet.includes('<c r="J2" s="3"><v>670</v></c>'));
+    assert.ok(sheet.includes('<c r="I2" s="2"><v>3</v></c>'));
+    assert.ok(sheet.includes('&amp; استبدال فقط &lt;مهم&gt;'));
+    assert.ok(sheet.includes('Aya &quot;Q&quot;'));
+    assert.strictEqual((sheet.match(/<row /g) || []).length, 4);
+  });
+  await test('column order matches the template header', async () => {
+    const sst = await zip.file('xl/sharedStrings.xml').async('string');
+    const strings = [...sst.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+    const header = [...sheet.match(/<row r="1"[\s\S]*?<\/row>/)[0].matchAll(/<v>(\d+)<\/v>/g)].map((m) => strings[+m[1]]);
+    assert.deepStrictEqual(header, ['كود التاجر', 'اسم الراسل علي البوليصة', 'اسم المستلم', 'موبايل المستلم', 'ملاحظات', 'المنطقة', 'العنوان', 'محتوى الشحنة', 'الكمية', 'قيمة الشحنة']);
+  });
+  await test('every exported area exists in AreasView', () => rows.forEach((r) => assert.ok(AREAS.includes(r.area))));
+
+  await test('export is blocked for rows with no area or no phone, and names them', () => {
+    const areaSet = new Set(AREAS);
+    const orders = new Map([
+      ['a', { id: 'a', name: '#1', phone: '01001234567' }],
+      ['b', { id: 'b', name: '#2', phone: '' }],
+      ['c', { id: 'c', name: '#3', phone: '' }],
+      ['d', { id: 'd', name: '#4', phone: '01001234567' }],
+    ]);
+    const probs = O.exportProblems([
+      { id: 'a', name: '#1', area: ' ( القاهرة ) مدينة نصر', value: 670 },
+      { id: 'b', name: '#2', area: '', value: 100 },
+      { id: 'c', name: '#3', area: ' ( الجيزة ) فيصل', phone: '01112223334', value: 100 }, // phone typed in the export screen
+      { id: 'd', name: '#4', area: 'مدينة نصر', value: '' },
+    ], orders, areaSet);
+    assert.deepStrictEqual(probs.map((p) => p.name), ['#2', '#4']);
+    assert.deepStrictEqual(probs[0].issues, ['المنطقة ناقصة', 'الموبايل ناقص']);
+    assert.deepStrictEqual(probs[1].issues, ['المنطقة مش من قائمة بلاك هورس', 'قيمة الشحنة غلط']);
+  });
+
+  console.log('\nBlack Horse Excel opened in LibreOffice (headless)');
+  const soffice = findSoffice();
+  if (!soffice) {
+    skipped++;
+    console.log('  ⚠ SKIPPED: LibreOffice not found (install it or set SOFFICE=/path/to/soffice)');
+  } else {
+    const lo = await libreOfficeRoundTrip(soffice, buf);
+    await test('area dropdown survives: list validation on F2:F4 pointing at AreasView', () => {
+      assert.ok(lo.validation, 'no data validation after LibreOffice round-trip');
+      assert.strictEqual(lo.validation.type, 'list');
+      assert.strictEqual(lo.validation.sqref, 'F2:F4');
+      assert.ok(/^AreasView!\$A(\$\d+)?:\$A/.test(lo.validation.formula), 'formula: ' + lo.validation.formula);
+      assert.notStrictEqual(lo.validation.showDropDown, 'true', 'in-cell dropdown hidden'); // Excel: true = hide arrow
+    });
+    await test('LibreOffice reads 1,387 areas and every exported area matches one exactly', () => {
+      assert.strictEqual(lo.areasList.length, 1387);
+      assert.deepStrictEqual(lo.areasList, AREAS, 'AreasView list changed');
+      const set = new Set(lo.areasList);
+      for (let r = 2; r <= rows.length + 1; r++) {
+        assert.ok(set.has(lo.areaColumn[r]), `F${r} = ${JSON.stringify(lo.areaColumn[r])} is not in AreasView`);
+      }
+    });
+    await test('the check catches a wrong area (not vacuous)', async () => {
+      const bad = await buildBlackHorseWorkbook(template, [{ ...rows[0], area: '( القاهرة ) مدينة نصر' }]); // missing leading space
+      const lo2 = await libreOfficeRoundTrip(soffice, bad);
+      assert.strictEqual(lo2.validation.sqref, 'F2');
+      assert.ok(!new Set(lo2.areasList).has(lo2.areaColumn[2]));
+    });
+  }
+
+  console.log('\nShopify client (mocked fetch)');
+  const { ShopifyClient } = require('../src/main/shopify');
+  const mockFetch = (handler) => {
+    const calls = [];
+    global.fetch = async (url, opts) => {
+      const body = opts.body instanceof URLSearchParams ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
+      calls.push({ url, body, headers: opts.headers });
+      const [status, json] = handler(url, body, calls.length);
+      return { ok: status < 300, status, text: async () => JSON.stringify(json) };
+    };
+    return calls;
+  };
+  const cfg = { storeDomain: '0bhtzh-gk', apiVersion: '2026-10', authMode: 'client', clientId: 'id', clientSecret: 'sec' };
+
+  await test('client credentials token is fetched once, reused, and refreshed after a 401', async () => {
+    let tokenN = 0;
+    let fail401 = false;
+    const calls = mockFetch((url) => {
+      if (url.endsWith('/admin/oauth/access_token')) return [200, { access_token: 'tok' + ++tokenN, expires_in: 86399 }];
+      if (fail401) { fail401 = false; return [401, { errors: 'expired' }]; }
+      return [200, { data: { shop: { name: 'Satr', currencyCode: 'EGP', myshopifyDomain: '0bhtzh-gk.myshopify.com' } } }];
+    });
+    const c = new ShopifyClient(() => cfg);
+    await c.shopInfo();
+    await c.shopInfo();
+    assert.strictEqual(tokenN, 1);
+    assert.strictEqual(calls[0].url, 'https://0bhtzh-gk.myshopify.com/admin/oauth/access_token');
+    assert.strictEqual(calls[0].body.grant_type, 'client_credentials');
+    assert.ok(calls[1].url.endsWith('/admin/api/2026-10/graphql.json'));
+    assert.strictEqual(calls[1].headers['X-Shopify-Access-Token'], 'tok1');
+    fail401 = true;
+    await c.shopInfo();
+    assert.strictEqual(tokenN, 2);
+    assert.strictEqual(calls[calls.length - 1].headers['X-Shopify-Access-Token'], 'tok2');
+  });
+
+  await test('message order: stops before draftOrderComplete when payment terms are missing', async () => {
+    const ops = [];
+    mockFetch((url, body) => {
+      if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
+      const q = body.query;
+      if (q.includes('paymentTermsTemplates')) { ops.push('templates'); return [200, { data: { paymentTermsTemplates: [{ id: 'gid://shopify/PaymentTermsTemplate/9', paymentTermsType: 'FULFILLMENT' }] } }]; }
+      if (q.includes('draftOrderCreate')) {
+        ops.push('create');
+        assert.strictEqual(body.variables.input.paymentTerms.paymentTermsTemplateId, 'gid://shopify/PaymentTermsTemplate/9');
+        return [200, { data: { draftOrderCreate: { draftOrder: { id: 'gid://shopify/DraftOrder/1', name: '#D1', paymentTerms: null }, userErrors: [] } } }];
+      }
+      if (q.includes('draftOrderComplete')) { ops.push('complete'); return [200, { data: {} }]; }
+      return [500, {}];
+    });
+    const c = new ShopifyClient(() => cfg);
+    await assert.rejects(() => c.createMessageOrder({ lineItems: [] }), /ما اتحطتش/);
+    assert.deepStrictEqual(ops, ['templates', 'create']);
+  });
+
+  await test('message order: completes when "Due on fulfillment" is set; userErrors stop it', async () => {
+    const ops = [];
+    let createErrors = [];
+    mockFetch((url, body) => {
+      if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
+      const q = body.query;
+      if (q.includes('paymentTermsTemplates')) return [200, { data: { paymentTermsTemplates: [{ id: 'T9', paymentTermsType: 'FULFILLMENT' }] } }];
+      if (q.includes('draftOrderCreate')) { ops.push('create'); return [200, { data: { draftOrderCreate: { draftOrder: createErrors.length ? null : { id: 'D1', name: '#D1', paymentTerms: { id: 'P', paymentTermsType: 'FULFILLMENT' } }, userErrors: createErrors } } }]; }
+      if (q.includes('draftOrderComplete')) {
+        ops.push('complete');
+        assert.ok(!q.includes('paymentPending'), 'must not pass paymentPending');
+        return [200, { data: { draftOrderComplete: { draftOrder: { id: 'D1', order: { id: 'gid://shopify/Order/9', name: '#1040', displayFinancialStatus: 'PENDING' } }, userErrors: [] } } }];
+      }
+      return [500, {}];
+    });
+    const c = new ShopifyClient(() => cfg);
+    const r = await c.createMessageOrder({ lineItems: [] });
+    assert.strictEqual(r.orderName, '#1040');
+    assert.deepStrictEqual(ops, ['create', 'complete']);
+    createErrors = [{ field: ['paymentTerms'], message: 'Access denied' }];
+    await assert.rejects(() => c.createMessageOrder({ lineItems: [] }), /Access denied/);
+    assert.deepStrictEqual(ops, ['create', 'complete', 'create']);
+  });
+
+  await test('tags are only added (tagsAdd), never removed', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'src/main/shopify.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    assert.ok(src.includes('tagsAdd('));
+    assert.ok(!/tagsRemove|orderUpdate/.test(src), 'no tagsRemove / orderUpdate (which would overwrite tags)');
+  });
+
+  console.log(`\n${passed} passed, ${failed} failed${skipped ? ', ' + skipped + ' SKIPPED' : ''}. Sample files in ${OUT}\n`);
+  process.exit(failed ? 1 : 0);
+})();
