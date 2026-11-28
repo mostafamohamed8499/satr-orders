@@ -159,7 +159,9 @@
     return `
 <section class="label">
   <header>
-    <div class="brand"><div class="ar">ستر</div><div class="en">HIJAB STORE</div></div>
+    ${settings.logoDataUrl
+      ? `<div class="brand"><img class="brandlogo" src="${esc(settings.logoDataUrl)}" alt="ستر HIJAB STORE"></div>`
+      : '<div class="brand"><div class="ar">ستر</div><div class="en">HIJAB STORE</div></div>'}
     <div class="title">بوليصة شحن</div>
     <div class="ordno"><div class="n">${esc(o.name)}</div>${code39Html(orderNumber(o))}<div class="bn" dir="ltr">${esc(orderNumber(o))}</div></div>
   </header>
@@ -198,6 +200,7 @@ body { margin: 0; font-family: "Segoe UI", Tahoma, "Geeza Pro", Arial, sans-seri
 header { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid #000; padding-bottom: 4mm; }
 .brand .ar { font-size: 44px; font-weight: 800; line-height: 1; }
 .brand .en { font-size: 16px; letter-spacing: 6px; font-weight: 700; }
+.brandlogo { display: block; height: 30mm; width: auto; filter: brightness(0); }
 .title { font-size: 34px; font-weight: 800; }
 .ordno { text-align: center; }
 .ordno .n { font-size: 26px; font-weight: 800; margin-bottom: 2mm; }

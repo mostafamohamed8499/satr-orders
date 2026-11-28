@@ -116,9 +116,12 @@ npm run extract-areas
 - لو فتحتي البرنامج مرة تانية وهو شغال، مش بتتفتح نسخة جديدة. النسخة اللي شغالة هي اللي بتظهر.
 - **رسالة واتساب:** الرسالة بتتنسخ دايماً. على الويندوز، لو الرسالة طويلة على اللينك، بيتفتح شات العميل فاضي والصقي الرسالة (Ctrl+V).
 
-## الأيقونة
+## اللوجو والأيقونة (نسخة 1.3)
 
-الأيقونات متولّدة من كلمة «ستر» (IBM Plex Sans Arabic Bold) بلون كاكاو `#2B201B` على خلفية بلاش `#F4E7E0`. الملفات في `assets/`: `icon.icns` و `icon.ico` و `icon.png` وأيقونات شريط القوائم. لو عايزة تعمليها تاني:
+- اللوجو متاخد من الموقع (satrhijab.store)، ومتحفوظ في `assets/brand/satr-logo.png`.
+- اللوجو موجود فوق في الشريط الجانبي جوه البرنامج، وعلى بوليصة الشحن بالأسود عشان يطلع واضح في الطباعة.
+- أيقونة البرنامج هي خط «ستر» من اللوجو بلونه على خلفية كاكاو `#2B201B`. أيقونة شريط القوائم على الماك نفس الخط بالأسود.
+- لو اللوجو اتغيّر، حطي الجديد مكان `assets/brand/satr-logo.png` بنفس الاسم، وشغّلي الأمر ده عشان كل الأيقونات تتعمل تاني:
 
 ```bash
 npm run icons
@@ -141,13 +144,13 @@ npm run icons
 npm run dist:mac
 ```
 
-بيطلع `dist/Satr Orders-1.2.0-arm64.dmg` و `dist/Satr Orders-1.2.0.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
+بيطلع `dist/Satr Orders-1.3.0-arm64.dmg` و `dist/Satr Orders-1.3.0.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
 
 ```bash
 npm run dist:win
 ```
 
-بيطلع `dist/Satr Orders Setup 1.2.0.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
+بيطلع `dist/Satr Orders Setup 1.3.0.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
 
 ## 7) الاختبارات
 

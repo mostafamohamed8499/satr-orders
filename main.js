@@ -258,13 +258,24 @@ handle('whatsapp:open', async (id) => {
 });
 
 // ---------------- labels ----------------
+let logoCache = null;
+function logoDataUrl() {
+  if (logoCache === null) {
+    try {
+      logoCache = 'data:image/png;base64,' + fs.readFileSync(path.join(ASSETS, 'brand', 'satr-logo.png')).toString('base64');
+    } catch {
+      logoCache = ''; // label falls back to the text brand
+    }
+  }
+  return logoCache;
+}
 handle('labels:print', async (ids) => {
   if (!Array.isArray(ids) || !ids.length) throw new Error('اختار أوردر واحد على الأقل');
   ids.forEach(requireId);
   const fresh = await client.ordersByIds(ids);
   sync.upsert(fresh);
   const date = new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
-  const html = O.labelsDocument(fresh, settings.load(), date);
+  const html = O.labelsDocument(fresh, { ...settings.load(), logoDataUrl: logoDataUrl() }, date);
   const file = path.join(app.getPath('temp'), `satr-labels-${Date.now()}.html`);
   fs.writeFileSync(file, html, 'utf8');
   const w = new BrowserWindow({

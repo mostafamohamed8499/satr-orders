@@ -1,10 +1,15 @@
 /*
- * Generates the app icons from the "ستر" wordmark (IBM Plex Sans Arabic Bold, bundled in renderer/fonts).
- *   npx electron scripts/make-icons.js
+ * Generates the app icons from the store logo (assets/brand/satr-logo.png, taken from satrhijab.store).
+ *   npm run icons
+ * The icon uses the calligraphy mark only ("HIJAB STORE" is unreadable at icon sizes), in the logo's
+ * own colour on a cocoa tile. The logo is only 460px wide, so when it is scaled up the edges are
+ * re-sharpened from its alpha (it is a single flat colour, so this recovers crisp edges).
+ *
  * Outputs into assets/:
  *   icon.png (1024), icon.icns (mac, via iconutil), icon.ico (win, PNG-compressed entries),
  *   trayTemplate.png / trayTemplate@2x.png (mac menu bar, black on transparent),
- *   tray.png / tray@2x.png (windows tray fallback, colored).
+ *   tray.png / tray@2x.png (colored, small)
+ * and renderer/brand/satr-logo.png (full logo used inside the app).
  */
 'use strict';
 const { app, BrowserWindow } = require('electron');
@@ -15,85 +20,115 @@ const { execFileSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const ASSETS = path.join(ROOT, 'assets');
-const FONT = path.join(ROOT, 'renderer', 'fonts', 'plex-arabic-700.woff2');
-const COCOA = '#2B201B';
-const BLUSH = '#F4E7E0';
+const LOGO = path.join(ASSETS, 'brand', 'satr-logo.png');
 
-// Runs inside the page: draws one icon and returns a PNG data URL.
-const DRAW = `
-async function draw(size, opts) {
-  if (opts.supersample) {
-    // tiny sizes: draw at 8x and step down by halves — smoother than hinting the font at 16px
-    let big = paint(size * 8, { ...opts, pad: (opts.pad || 0) * 8, thicken: (opts.thicken || 0) * 8 });
-    while (big.width > size) {
-      const half = document.createElement('canvas');
-      half.width = half.height = big.width / 2;
-      const hg = half.getContext('2d');
-      hg.imageSmoothingEnabled = true;
-      hg.imageSmoothingQuality = 'high';
-      hg.drawImage(big, 0, 0, half.width, half.height);
-      big = half;
-    }
-    return big.toDataURL('image/png');
-  }
-  return paint(size, opts).toDataURL('image/png');
-}
-function paint(size, opts) {
+const COCOA = '#2B201B'; // tile
+const LOGO_COLOR = '#CEA793'; // the logo's own rose-tan
+// "HIJAB STORE" sits in this band of the 460×232 logo; the calligraphy never reaches past x≈135 there.
+const TEXT_BAND = { x: 140, y: 164, w: 1000, h: 33 };
+
+const PAGE = `
+let MARK = null; // canvas: calligraphy only, cropped to its ink
+
+async function loadMark(b64, band) {
+  const img = new Image();
+  img.src = 'data:image/png;base64,' + b64;
+  await img.decode();
   const c = document.createElement('canvas');
-  c.width = c.height = size;
+  c.width = img.width; c.height = img.height;
   const g = c.getContext('2d');
-  const { bg, fg, inset, radius, textScale, pad = 0, thicken = 0 } = opts;
-  if (bg) {
-    const x = size * inset, w = size - 2 * x, r = w * radius;
-    g.fillStyle = bg;
-    g.beginPath();
-    g.roundRect(x, x, w, w, r);
-    g.fill();
+  g.drawImage(img, 0, 0);
+  g.clearRect(band.x, band.y, band.w, band.h);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+    if (d[(y * c.width + x) * 4 + 3] > 24) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   }
-  // Fit the wordmark: widest it can be inside the tile, then centre on its real ink box.
-  const box = size * (1 - 2 * inset) - 2 * pad;
-  let fs = box;
-  g.direction = 'rtl';
-  g.textAlign = 'center';
-  g.textBaseline = 'alphabetic';
-  for (;;) {
-    g.font = '700 ' + fs + 'px SatrIcon';
-    const m = g.measureText('ستر');
-    const w = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
-    const h = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
-    if (w + thicken <= box * textScale && h + thicken <= box * textScale * 0.95) break;
-    fs -= Math.max(0.5, fs * 0.01);
-  }
-  const m = g.measureText('ستر');
-  const inkW = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
-  const inkH = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
-  const cx = size / 2 + (m.actualBoundingBoxLeft - m.actualBoundingBoxRight) / 2;
-  const cy = size / 2 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
-  g.fillStyle = fg;
-  g.fillText('ستر', cx, cy);
-  if (thicken) {
-    // small sizes: a thin outline in the same colour makes the strokes heavier and crisper
-    g.strokeStyle = fg;
-    g.lineWidth = thicken;
-    g.lineJoin = 'round';
-    g.strokeText('ستر', cx, cy);
-  }
-  return c;
-}`;
+  MARK = document.createElement('canvas');
+  MARK.width = x1 - x0 + 1; MARK.height = y1 - y0 + 1;
+  MARK.getContext('2d').drawImage(c, x0, y0, MARK.width, MARK.height, 0, 0, MARK.width, MARK.height);
+  return [MARK.width, MARK.height];
+}
 
-// Small sizes get a bigger wordmark and almost no inset so the letters stay readable.
+// The mark at w×h in one flat colour; upscaled edges are re-sharpened from the alpha.
+function tinted(w, h, color) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+  let src = MARK; // downscale in halves for clean small sizes
+  while (src.width / 2 > c.width) {
+    const half = document.createElement('canvas');
+    half.width = Math.ceil(src.width / 2); half.height = Math.ceil(src.height / 2);
+    const hg = half.getContext('2d'); hg.imageSmoothingEnabled = true; hg.imageSmoothingQuality = 'high';
+    hg.drawImage(src, 0, 0, half.width, half.height);
+    src = half;
+  }
+  g.drawImage(src, 0, 0, c.width, c.height);
+  const up = c.width / MARK.width;
+  const id = g.getImageData(0, 0, c.width, c.height);
+  const d = id.data;
+  for (let i = 0; i < d.length; i += 4) {
+    let a = d[i + 3] / 255;
+    if (up > 1.15) { const t = Math.min(1, Math.max(0, (a - 0.32) / 0.36)); a = t * t * (3 - 2 * t); }
+    d[i + 3] = Math.round(a * 255);
+  }
+  g.putImageData(id, 0, 0);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = color;
+  g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+
+function draw(size, o) {
+  const big = size <= 32 ? 8 : 1; // tiny sizes: draw large, then step down
+  const S = size * big;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  if (o.bg) {
+    const x = S * o.inset, w = S - 2 * x;
+    g.fillStyle = o.bg;
+    g.beginPath(); g.roundRect(x, x, w, w, w * o.radius); g.fill();
+  }
+  const box = S * (1 - 2 * o.inset) * o.markScale;
+  const k = Math.min(box / MARK.width, (o.maxH || 1) * box / MARK.height);
+  const mw = MARK.width * k, mh = MARK.height * k;
+  const m = tinted(mw, mh, o.fg);
+  g.drawImage(m, (S - mw) / 2, (S - mh) / 2 + S * (o.dy || 0));
+  let out = c;
+  while (out.width > size) {
+    const half = document.createElement('canvas');
+    half.width = half.height = out.width / 2;
+    const hg = half.getContext('2d'); hg.imageSmoothingEnabled = true; hg.imageSmoothingQuality = 'high';
+    hg.drawImage(out, 0, 0, half.width, half.height);
+    out = half;
+  }
+  return out.toDataURL('image/png');
+}
+
+// Menu-bar template: mark only, black, wide (2:1) like the logo.
+function drawTemplate(h) {
+  const w = h * 2;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const pad = Math.max(1, Math.round(h * 0.06));
+  const k = Math.min((w - 2 * pad) / MARK.width, (h - 2 * pad) / MARK.height);
+  const m = tinted(MARK.width * k, MARK.height * k, '#000');
+  c.getContext('2d').drawImage(m, (w - m.width) / 2, (h - m.height) / 2);
+  return c.toDataURL('image/png');
+}
+`;
+
 function style(size, kind) {
-  if (kind === 'template') return { bg: null, fg: '#000', inset: 0, radius: 0, textScale: 1, pad: 1, thicken: size * 0.04, supersample: true };
   if (kind === 'mac') {
-    // macOS Big Sur grid: 824/1024 tile, ~22.5% corner radius
-    if (size <= 16) return { bg: BLUSH, fg: COCOA, inset: 0, radius: 0.22, textScale: 1, pad: 0.5, thicken: 0.9, supersample: true };
-    if (size <= 32) return { bg: BLUSH, fg: COCOA, inset: 0.03, radius: 0.22, textScale: 0.94, thicken: 1.2, supersample: true };
-    return { bg: BLUSH, fg: COCOA, inset: 0.0977, radius: 0.225, textScale: 0.72 };
+    // macOS grid: 824/1024 tile, ~22.5% corner radius
+    if (size <= 32) return { bg: COCOA, fg: LOGO_COLOR, inset: 0.03, radius: 0.22, markScale: 0.94, maxH: 0.9 };
+    return { bg: COCOA, fg: LOGO_COLOR, inset: 0.0977, radius: 0.225, markScale: 0.8, dy: -0.01 };
   }
   // windows: tile fills the square
-  if (size <= 16) return { bg: BLUSH, fg: COCOA, inset: 0, radius: 0.18, textScale: 1, pad: 0.5, thicken: 0.9, supersample: true };
-  if (size <= 32) return { bg: BLUSH, fg: COCOA, inset: 0, radius: 0.18, textScale: 0.94, thicken: 1.2, supersample: true };
-  return { bg: BLUSH, fg: COCOA, inset: 0.02, radius: 0.2, textScale: 0.74 };
+  if (size <= 32) return { bg: COCOA, fg: LOGO_COLOR, inset: 0, radius: 0.18, markScale: 0.96, maxH: 0.9 };
+  return { bg: COCOA, fg: LOGO_COLOR, inset: 0.02, radius: 0.2, markScale: 0.82, dy: -0.01 };
 }
 
 /** ICO with PNG-compressed images (supported since Windows Vista). */
@@ -123,17 +158,13 @@ app.whenReady().then(async () => {
   try {
     const w = new BrowserWindow({ show: false, webPreferences: { offscreen: true } });
     await w.loadURL('data:text/html,<html><body></body></html>');
-    const fontB64 = fs.readFileSync(FONT).toString('base64');
-    await w.webContents.executeJavaScript(`
-      (async () => {
-        const f = new FontFace('SatrIcon', 'url(data:font/woff2;base64,${fontB64})', { weight: '700' });
-        await f.load(); document.fonts.add(f); return true;
-      })()`);
-    await w.webContents.executeJavaScript(DRAW + '; window.draw = draw; true');
-    const render = async (size, kind) => {
-      const url = await w.webContents.executeJavaScript(`draw(${size}, ${JSON.stringify(style(size, kind))})`);
-      return Buffer.from(url.split(',')[1], 'base64');
-    };
+    await w.webContents.executeJavaScript(PAGE + '; true');
+    const dims = await w.webContents.executeJavaScript(
+      `loadMark(${JSON.stringify(fs.readFileSync(LOGO).toString('base64'))}, ${JSON.stringify(TEXT_BAND)})`
+    );
+    console.log('mark size', dims.join('x'));
+    const png = async (js) => Buffer.from((await w.webContents.executeJavaScript(js)).split(',')[1], 'base64');
+    const render = (size, kind) => png(`draw(${size}, ${JSON.stringify(style(size, kind))})`);
 
     // mac .icns via iconutil
     const iconset = fs.mkdtempSync(path.join(os.tmpdir(), 'satr-')) + '/icon.iconset';
@@ -151,13 +182,15 @@ app.whenReady().then(async () => {
     fs.writeFileSync(path.join(ASSETS, 'icon.ico'), buildIco(ico));
 
     // tray icons
-    fs.writeFileSync(path.join(ASSETS, 'trayTemplate.png'), await render(18, 'template'));
-    fs.writeFileSync(path.join(ASSETS, 'trayTemplate@2x.png'), await render(36, 'template'));
+    fs.writeFileSync(path.join(ASSETS, 'trayTemplate.png'), await png('drawTemplate(18)'));
+    fs.writeFileSync(path.join(ASSETS, 'trayTemplate@2x.png'), await png('drawTemplate(36)'));
     fs.writeFileSync(path.join(ASSETS, 'tray.png'), await render(16, 'win'));
     fs.writeFileSync(path.join(ASSETS, 'tray@2x.png'), await render(32, 'win'));
 
-    // preview sheet for review
-    fs.writeFileSync(path.join(ASSETS, '..', 'test', 'out', 'icon-16.png'), await render(16, 'mac'));
+    // full logo for inside the app
+    fs.mkdirSync(path.join(ROOT, 'renderer', 'brand'), { recursive: true });
+    fs.copyFileSync(LOGO, path.join(ROOT, 'renderer', 'brand', 'satr-logo.png'));
+
     console.log('icons written to', ASSETS);
     app.exit(0);
   } catch (e) {

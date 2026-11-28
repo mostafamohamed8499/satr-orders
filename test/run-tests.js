@@ -264,6 +264,15 @@ const rawOrder = (over = {}) => ({
     }
   });
 
+  await test('label shows the store logo (in black) when it is available', () => {
+    const logo = 'data:image/png;base64,' + fs.readFileSync(path.join(ROOT, 'assets/brand/satr-logo.png')).toString('base64');
+    const html = O.labelsDocument([{ ...order, tags: ['deposit-600'] }], { ...settings, logoDataUrl: logo }, '28 نوفمبر 2026');
+    fs.writeFileSync(path.join(OUT, 'sample-labels-logo.html'), html);
+    assert.ok(html.includes('class="brandlogo"') && html.includes(logo.slice(0, 60)));
+    assert.ok(html.includes('filter: brightness(0)'));
+    assert.ok(html.includes('بوليصة شحن') && html.includes('670 جنيه'));
+  });
+
   console.log('\nBlack Horse Excel');
   const template = fs.readFileSync(path.join(ROOT, 'assets/UploadOrders.xlsx'));
   const rows = [

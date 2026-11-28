@@ -107,9 +107,9 @@ label.inline input { width: 17px; }
   width: 236px; flex-shrink: 0; display: flex; flex-direction: column;
   padding: 26px 14px 18px; background: var(--surface); border-inline-start: 1px solid var(--line);
 }
-.logo { display: flex; align-items: baseline; gap: 10px; padding: 0 12px; margin-bottom: 30px; }
-.logo .ar { font-size: 36px; font-weight: 700; line-height: 1; color: var(--ink); }
-.logo .en { font-size: 15px; font-weight: 500; color: var(--rose); }
+.logo { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0 12px; margin-bottom: 26px; }
+.logo img { display: block; width: 140px; height: auto; }
+.logo .en { font-size: 14px; font-weight: 600; color: var(--rose); letter-spacing: .2px; padding-inline-start: 4px; }
 .sidebar nav { display: flex; flex-direction: column; gap: 4px; }
 .sidebar nav button {
   justify-content: flex-start; gap: 12px; min-height: 46px; padding: 0 14px;
