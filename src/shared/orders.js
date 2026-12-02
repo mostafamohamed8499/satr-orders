@@ -9,8 +9,17 @@
     cancelled: 'ملغي',
   };
 
+  /** ٠١٢٣ (Arabic) and ۰۱۲۳ (Persian) → 0123; Arabic decimal comma → "." */
+  function toLatinDigits(v) {
+    return String(v == null ? '' : v)
+      .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06f0))
+      .replace(/٫/g, '.')
+      .replace(/٬/g, '');
+  }
+
   const num = (v) => {
-    const n = parseFloat(v);
+    const n = parseFloat(toLatinDigits(v));
     return Number.isFinite(n) ? n : 0;
   };
   const round2 = (n) => Math.round(n * 100) / 100;
@@ -75,9 +84,10 @@
 
   /** 01xxxxxxxxx (what Black Horse and the label expect). */
   function localPhone(phone) {
-    let d = String(phone || '').replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/\D/g, '');
+    let d = toLatinDigits(phone).replace(/\D/g, '');
     if (d.startsWith('0020')) d = d.slice(4);
-    else if (d.startsWith('20') && d.length === 12) d = d.slice(2);
+    // +20 1xxxxxxxxx (12 digits) and +20 01xxxxxxxxx (13 digits: customer kept the leading 0)
+    else if (d.startsWith('20') && (d.length === 12 || (d.length === 13 && d[2] === '0'))) d = d.slice(2);
     if (d.length === 10 && d.startsWith('1')) d = '0' + d;
     return d;
   }
@@ -275,7 +285,7 @@ ${orders.map((o) => labelPage(o, settings, dateStr)).join('\n')}
       if (!r.area || !String(r.area).trim()) issues.push('المنطقة ناقصة');
       else if (areaSet && !areaSet.has(r.area)) issues.push('المنطقة مش من قائمة بلاك هورس');
       if (!localPhone(r.phone || o.phone)) issues.push('الموبايل ناقص');
-      const v = Number(r.value);
+      const v = Number(toLatinDigits(r.value));
       if (r.value === '' || r.value == null || !Number.isFinite(v) || v < 0) issues.push('قيمة الشحنة غلط');
       if (issues.length) out.push({ id: r.id, name: r.name || o.name || r.id, issues });
     }
@@ -283,7 +293,7 @@ ${orders.map((o) => labelPage(o, settings, dateStr)).join('\n')}
   }
 
   const api = {
-    STATUS, exportProblems, depositSummary, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
+    STATUS, exportProblems, depositSummary, toLatinDigits, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
     orderNumber, fullAddress, localPhone, intlPhone, money, whatsappMessage, whatsappUrl,
     code39Modules, code39Html, labelsDocument, isFullyPaid, CODE39,
   };

@@ -63,7 +63,7 @@
           <h3>المنتجات</h3>
           <div class="row2">
             <label>المنتج<select id="npProduct"></select></label>
-            <label>الكمية<input id="npQty" type="number" min="1" value="1" /></label>
+            <label>الكمية<input id="npQty" type="text" inputmode="numeric" autocomplete="off" data-num="int" value="1" /></label>
           </div>
           <div id="npOptions" class="row2"></div>
           <div class="variant-info" id="npVariantInfo"></div>
@@ -73,15 +73,15 @@
         <div class="card">
           <h3>بيانات العميل</h3>
           <label>الاسم<input id="ncName" /></label>
-          <label>الموبايل<input id="ncPhone" dir="ltr" placeholder="01xxxxxxxxx" /></label>
+          <label>الموبايل<input id="ncPhone" dir="ltr" inputmode="tel" autocomplete="off" data-phone placeholder="01xxxxxxxxx" /></label>
           <label>العنوان<input id="ncAddress" /></label>
           <div class="row2">
             <label>المدينة / المنطقة<input id="ncCity" /></label>
             <label>المحافظة<select id="ncProvince"></select></label>
           </div>
           <div class="row2">
-            <label>سعر الشحن<input id="ncShipping" type="number" min="0" /><span class="fieldnote" id="ncShipHint"></span></label>
-            <label>عربون مدفوع (اختياري)<input id="ncDeposit" type="number" min="0" placeholder="0" /></label>
+            <label>سعر الشحن<input id="ncShipping" type="text" inputmode="decimal" autocomplete="off" data-num /><span class="fieldnote" id="ncShipHint"></span></label>
+            <label>عربون مدفوع (اختياري)<input id="ncDeposit" type="text" inputmode="decimal" autocomplete="off" data-num placeholder="0" /></label>
           </div>
           <label>ملاحظة<input id="ncNote" /></label>
           <div class="totals" id="ncTotals"></div>
@@ -142,13 +142,13 @@
         <div class="card">
           <h3>بيانات المتجر</h3>
           <div class="row2">
-            <label>العربون لكل قطعة<input id="sDeposit" type="number" min="0" /></label>
-            <label>سعر الشحن الافتراضي<input id="sShipping" type="number" min="0" /></label>
+            <label>العربون لكل قطعة<input id="sDeposit" type="text" inputmode="decimal" autocomplete="off" data-num /></label>
+            <label>سعر الشحن الافتراضي<input id="sShipping" type="text" inputmode="decimal" autocomplete="off" data-num /></label>
           </div>
           <label>اسم الراسل<input id="sSender" /></label>
           <div class="row2">
-            <label>رقم واتساب المتجر (على البوليصة)<input id="sWhatsapp" dir="ltr" /></label>
-            <label>رقم فودافون كاش / إنستاباي<input id="sPayment" dir="ltr" /></label>
+            <label>رقم واتساب المتجر (على البوليصة)<input id="sWhatsapp" dir="ltr" inputmode="tel" data-phone /></label>
+            <label>رقم فودافون كاش / إنستاباي<input id="sPayment" dir="ltr" inputmode="tel" data-phone /></label>
           </div>
           <label>ملاحظات بلاك هورس الافتراضية<input id="sBhNotes" /></label>
           <label class="inline"><input type="checkbox" id="sSound" /> صوت مع إشعار الأوردر الجديد</label>
@@ -167,7 +167,7 @@
           <div class="zones" id="sZones"></div>
           <div class="zone-add">
             <div id="sZoneArea"></div>
-            <input id="sZonePrice" type="number" min="0" placeholder="السعر" />
+            <input id="sZonePrice" type="text" inputmode="decimal" autocomplete="off" data-num placeholder="السعر" />
             <button id="sZoneAdd">إضافة منطقة</button>
           </div>
           <div class="actions"><button id="sRatesSave" class="primary">حفظ الأسعار</button></div>

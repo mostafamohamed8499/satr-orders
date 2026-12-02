@@ -6,6 +6,7 @@ const { app, safeStorage } = require('electron');
 
 const SECRET_KEYS = ['clientSecret', 'adminToken'];
 const BLACK_HORSE_RATES = require('../shared/blackhorse-rates');
+const { toLatinDigits } = require('../shared/orders');
 
 const DEFAULTS = {
   storeDomain: '0bhtzh-gk.myshopify.com',
@@ -35,7 +36,7 @@ function cleanRates(v) {
     const key = String(gov).trim();
     if (!key || key.length > 120) continue;
     if (price === '' || price == null) continue;
-    const n = Number(price);
+    const n = Number(toLatinDigits(price));
     if (Number.isFinite(n) && n >= 0) out[key] = Math.round(n * 100) / 100;
   }
   return out;
@@ -86,7 +87,7 @@ function save(partial) {
     if (SECRET_KEYS.includes(k) && (v === '' || v == null)) continue;
     if (k === 'shippingRates') { next[k] = cleanRates(v); next.shippingRatesEdited = true; continue; }
     if (k === 'shippingRatesEdited') continue;
-    next[k] = typeof DEFAULTS[k] === 'number' ? Number(v) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : String(v).trim();
+    next[k] = typeof DEFAULTS[k] === 'number' ? Number(toLatinDigits(v)) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : toLatinDigits(String(v).trim());
   }
   const onDisk = { ...next };
   for (const k of SECRET_KEYS) onDisk[k] = encrypt(next[k]);

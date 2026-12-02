@@ -33,6 +33,28 @@ const state = {
   lines: [],
 };
 
+// ---------------- Arabic digits ----------------
+// Typing with the Arabic keyboard gives ٠١٢٣…; turn them into 0123… in every field as you type,
+// so nobody has to switch the keyboard language. Number fields also drop anything that isn't a number.
+document.addEventListener(
+  'input',
+  (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+    if (el.type === 'password' || el.type === 'checkbox' || el.type === 'radio') return;
+    const before = el.value;
+    let after = S.toLatinDigits(before);
+    if (el.dataset.num === 'int') after = after.replace(/[^0-9]/g, '');
+    else if (el.dataset.num !== undefined) after = after.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+    else if (el.dataset.phone !== undefined) after = after.replace(/[^0-9+ ]/g, '');
+    if (after === before) return;
+    const caret = (el.selectionStart ?? before.length) - (before.length - after.length);
+    el.value = after;
+    try { el.setSelectionRange(Math.max(0, caret), Math.max(0, caret)); } catch { /* not a text field */ }
+  },
+  true // capture: runs before the field's own handlers, so they already see Latin digits
+);
+
 // ---------------- helpers ----------------
 async function api(fn, ...args) {
   const r = await window.satr[fn](...args);
@@ -161,11 +183,29 @@ function areaCombo({ value, unsure, onSelect }) {
 }
 
 // ---------------- orders list ----------------
+// Is the user typing in a field inside this element? Then a background refresh must wait.
+function editingIn(el) {
+  const a = document.activeElement;
+  return !!(a && el && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+}
+
 function upsertOrders(list) {
   for (const o of list) state.orders.set(o.id, o);
   renderOrders();
-  if (state.openId && list.some((o) => o.id === state.openId)) renderDrawer();
-  if ($('#view-export').classList.contains('active')) renderExport();
+  if (state.openId && list.some((o) => o.id === state.openId)) {
+    if (editingIn($('#drawer'))) state.drawerStale = true;
+    else renderDrawer();
+  }
+  if ($('#view-export').classList.contains('active')) {
+    if (editingIn($('#exBody'))) state.exportStale = true;
+    else renderExport();
+  }
+}
+
+// Redraw what was held back once the user leaves the field.
+function flushStale() {
+  if (state.drawerStale && !editingIn($('#drawer'))) { state.drawerStale = false; if (state.openId) renderDrawer(); }
+  if (state.exportStale && !editingIn($('#exBody'))) { state.exportStale = false; if ($('#view-export').classList.contains('active')) renderExport(); }
 }
 
 function filteredOrders() {
@@ -281,7 +321,7 @@ function renderDrawer() {
       <div class="card">
         <h3>العربون</h3>
         <div class="deposit-row">
-          <input type="number" min="1" id="dDeposit" value="${dep || expected}" ${o.cancelledAt ? 'disabled' : ''} />
+          <input type="text" inputmode="decimal" autocomplete="off" data-num id="dDeposit" value="${dep || expected}" ${o.cancelledAt ? 'disabled' : ''} />
           <button class="ok" id="dDepositBtn" ${o.cancelledAt ? 'disabled' : ''}>${dep ? 'تعديل العربون' : 'تم دفع العربون'}</button>
         </div>
         <p class="hint">${state.settings.depositPerPiece || 200} × ${S.pieceCount(o)} قطعة = ${expected}. التاج بيتضاف كـ deposit-المبلغ (مش بيتشال تاج قديم).</p>
@@ -359,19 +399,25 @@ function exportCandidates() {
     .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
 }
 
+// Amount and area follow the order (deposit recorded later, area saved later) until the user edits them here.
 function exRow(o) {
   if (!state.ex.has(o.id)) {
-    const g = guessFor(o);
     state.ex.set(o.id, {
       checked: state.exPreselect ? state.exPreselect.has(o.id) : true,
-      area: g.area,
-      unsure: !g.confident,
-      value: S.codAmount(o),
       notes: state.settings.bhNotes || '',
       phone: '',
+      valueEdited: false,
+      areaEdited: false,
     });
   }
-  return state.ex.get(o.id);
+  const r = state.ex.get(o.id);
+  if (!r.valueEdited) r.value = S.codAmount(o);
+  if (!r.areaEdited) {
+    const g = guessFor(o);
+    r.area = g.area;
+    r.unsure = !g.confident;
+  }
+  return r;
 }
 
 function renderExport() {
@@ -390,19 +436,20 @@ function renderExport() {
       <td><span class="ordname">${esc(o.name)}</span><div class="src">${esc(fmtDate(o.createdAt))}</div>${issues ? `<div class="fixnote">${esc(issues.join('، '))}</div>` : ''}</td>
       <td>${esc(o.customerName)}${phone
         ? `<div class="src" dir="ltr" style="text-align:right">${esc(phone)}</div>`
-        : `<input class="phone" dir="ltr" placeholder="الموبايل ناقص" value="${esc(r.phone)}" data-k="phone">`}<div class="src">${esc([o.city, o.province].filter(Boolean).join(' - '))}</div></td>
+        : `<input class="phone" dir="ltr" inputmode="tel" data-phone placeholder="الموبايل ناقص" value="${esc(r.phone)}" data-k="phone">`}<div class="src">${esc([o.city, o.province].filter(Boolean).join(' - '))}</div></td>
       <td class="content-cell">${esc(S.itemsSummary(o))}</td>
       <td class="num">${S.pieceCount(o)}</td>
       <td class="area"></td>
-      <td><input class="cod num" type="number" min="0" value="${r.value}" data-k="value"><div class="src">${esc(S.money(o.total))} − ${S.depositAmount(o)}</div></td>
+      <td><input class="cod num" type="text" inputmode="decimal" autocomplete="off" data-num value="${esc(r.value)}" data-k="value"><div class="src">${esc(S.money(o.total))} − ${S.depositAmount(o)}</div></td>
       <td><input class="notes" value="${esc(r.notes)}" data-k="notes"></td>`;
     $('.area', tr).appendChild(
-      areaCombo({ value: r.area, unsure: r.unsure, onSelect: (a) => { r.area = a; r.unsure = false; if (state.exIssues.has(o.id)) recheckRow(o, r, tr); } })
+      areaCombo({ value: r.area, unsure: r.unsure, onSelect: (a) => { r.area = a; r.unsure = false; r.areaEdited = true; if (state.exIssues.has(o.id)) recheckRow(o, r, tr); } })
     );
     tr.addEventListener('input', (e) => {
       const k = e.target.dataset.k;
       if (!k) return;
       r[k] = k === 'checked' ? e.target.checked : e.target.value;
+      if (k === 'value') r.valueEdited = true;
       if (k === 'checked') syncExAll();
       if (state.exIssues.has(o.id) && k !== 'checked') recheckRow(o, r, tr);
     });
@@ -641,7 +688,7 @@ function renderRates() {
   $('#sRates').innerHTML = A.governorates(state.parsedAreas)
     .map((g) => {
       const v = byNorm.get(A.normalizeArabic(g));
-      return `<label>${esc(g)}<input type="number" min="0" step="1" data-gov="${esc(g)}" value="${v == null ? '' : v}" placeholder="—"></label>`;
+      return `<label>${esc(g)}<input type="text" inputmode="decimal" autocomplete="off" data-num data-gov="${esc(g)}" value="${v == null ? '' : v}" placeholder="—"></label>`;
     })
     .join('');
   state.zoneDraft = new Map(Object.entries(rates).filter(([k]) => A.isAreaKey(k)).map(([k, p]) => [A.areaKey(k), Number(p)]));
@@ -672,7 +719,7 @@ function renderZones() {
               return `<span class="chip">${esc(m[2])} <span class="gov">${esc(m[1])}</span><button data-rm-zone="${esc(k)}" title="شيل المنطقة دي" aria-label="شيل ${esc(m[2])}">✕</button></span>`;
             })
             .join('');
-          return `<div class="zone"><div class="zone-head">سعر <input type="number" min="0" value="${p}" data-zone-price="${p}"> للمناطق دي<span class="muted">${groups.get(p).length} منطقة</span></div><div class="chips">${chips}</div></div>`;
+          return `<div class="zone"><div class="zone-head">سعر <input type="text" inputmode="decimal" autocomplete="off" data-num value="${p}" data-zone-price="${p}"> للمناطق دي<span class="muted">${groups.get(p).length} منطقة</span></div><div class="chips">${chips}</div></div>`;
         })
         .join('')
     : '<p class="hint">مفيش مناطق ليها سعر خاص.</p>';
@@ -780,6 +827,8 @@ function wire() {
   };
 
   $('#drawerBackdrop').onclick = closeDrawer;
+  // a held-back refresh runs once focus leaves the field (after a combobox pick has finished)
+  for (const id of ['#drawer', '#exBody']) $(id).addEventListener('focusout', () => setTimeout(flushStale, 250));
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && state.openId) closeDrawer(); });
 
   $('#exShipped').onchange = renderExport;

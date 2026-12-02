@@ -264,6 +264,11 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(O.localPhone('٠١٠٠١٢٣٤٥٦٧'), '01001234567');
     assert.strictEqual(O.localPhone('1001234567'), '01001234567');
     assert.strictEqual(O.intlPhone('01001234567'), '201001234567');
+    // +20 with the leading 0 kept (seen in a real order)
+    assert.strictEqual(O.localPhone('+2001001234567'), '01001234567');
+    assert.strictEqual(O.intlPhone('+2001001234567'), '201001234567');
+    assert.strictEqual(O.localPhone('00201001234567'), '01001234567');
+    assert.strictEqual(O.localPhone('201001234567'), '01001234567');
   });
   await test('merchant code = order number without #', () => assert.strictEqual(O.orderNumber(order), '1023'));
 
@@ -427,6 +432,63 @@ const rawOrder = (over = {}) => ({
       assert.ok(!new Set(lo2.areasList).has(lo2.areaColumn[2]));
     });
   }
+
+  console.log('\nArabic digits');
+  await test('Arabic and Persian digits become Latin (phones, prices, export values)', () => {
+    assert.strictEqual(O.toLatinDigits('٠١٢٣٤٥٦٧٨٩ ۰۱۲۳۴۵۶۷۸۹ ١٢٫٥'), '0123456789 0123456789 12.5');
+    assert.strictEqual(O.localPhone('۰۱۰۰۱۲۳۴۵۶۷'), '01001234567');
+    assert.strictEqual(O.depositSummary('٧١٥', 1, '٢٠٠', '١٠٠').cod, 615);
+    assert.deepStrictEqual(O.exportProblems([{ id: 'a', name: '#1', area: AREAS[0], value: '٦١٥' }], new Map([['a', { phone: '٠١٠٠١٢٣٤٥٦٧' }]]), new Set(AREAS)), []);
+    assert.strictEqual(A.normalizeArabic('٦ اكتوبر') , A.normalizeArabic('6 اكتوبر'));
+  });
+
+  console.log('\nOrder sync');
+  const { OrderSync } = require('../src/main/sync');
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'satr-sync-'));
+  const mkOrder = (id, createdMinAgo, updatedMinAgo) => ({
+    id: 'gid://shopify/Order/' + id, name: '#' + id,
+    createdAt: new Date(Date.now() - createdMinAgo * 60000).toISOString(),
+    updatedAt: new Date(Date.now() - updatedMinAgo * 60000).toISOString(),
+    tags: [], items: [], total: 100,
+  });
+  await test('an order edited from this device does not push the sync past unseen orders', async () => {
+    const queries = [];
+    let serverOrders = [mkOrder(1, 60, 60)];
+    const client = { ordersByQuery: async (q) => { queries.push(q); return serverOrders; }, order: async () => mkOrder(2, 1000, 0) };
+    const sync = new OrderSync(client, tmp, () => 'x.myshopify.com');
+    await sync.pollOnce();
+    const before = sync.lastSync;
+    await sync.refresh('gid://shopify/Order/2'); // e.g. deposit recorded just now
+    assert.strictEqual(sync.lastSync, before, 'refresh must not move lastSync');
+    serverOrders = [];
+    await sync.pollOnce();
+    const since = /updated_at:>'([^']+)'/.exec(queries[queries.length - 1])[1];
+    assert.ok(new Date(since) <= new Date(before), 'next poll still covers the time before the edit');
+  });
+  await test('notifies new orders, but not old orders that were only edited', async () => {
+    const fresh = [];
+    let serverOrders = [mkOrder(10, 120, 120)];
+    const client = { ordersByQuery: async () => serverOrders, order: async () => null };
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'satr-sync-'));
+    const sync = new OrderSync(client, dir, () => 'x.myshopify.com');
+    sync.on('new-orders', (list) => fresh.push(...list.map((o) => o.name)));
+    await sync.pollOnce(); // first run: no notifications
+    serverOrders = [mkOrder(11, 0, 0), mkOrder(12, 60 * 24 * 40, 0)]; // brand new + 40 days old just edited
+    await sync.pollOnce();
+    assert.deepStrictEqual(fresh, ['#11']);
+  });
+  await test('a cache file that cannot be written does not crash the app', async () => {
+    const client = { ordersByQuery: async () => [mkOrder(20, 5, 5)], order: async () => null };
+    const sync = new OrderSync(client, path.join(tmp, 'does', 'not', 'exist'), () => 'x.myshopify.com');
+    const origError = console.error;
+    console.error = () => {};
+    try {
+      await sync.pollOnce();
+    } finally {
+      console.error = origError;
+    }
+    assert.strictEqual(sync.orders.size, 1);
+  });
 
   console.log('\nShopify client (mocked fetch)');
   const { ShopifyClient } = require('../src/main/shopify');

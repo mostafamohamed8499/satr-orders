@@ -9,7 +9,10 @@ const path = require('path');
 const { EventEmitter } = require('events');
 
 const POLL_MS = 15000;
-const OVERLAP_MS = 60 * 1000; // re-read the last minute to tolerate clock skew / late indexing
+// Re-read the last few minutes every poll: Shopify's search index can lag behind a new order,
+// and orders we already have are skipped unless they changed, so the overlap costs little.
+const OVERLAP_MS = 5 * 60 * 1000;
+const NEW_ORDER_WINDOW_MS = 24 * 3600 * 1000; // only orders created in the last day count as "new"
 
 class OrderSync extends EventEmitter {
   constructor(client, cacheDir, getDomain) {
@@ -43,7 +46,8 @@ class OrderSync extends EventEmitter {
         JSON.stringify({ domain: this.getDomain(), lastSync: this.lastSync, orders: [...this.orders.values()] })
       );
     } catch (e) {
-      this.emit('error', e);
+      // never emit 'error' here: with no listener it would crash the app
+      console.error('orders cache not saved:', e.message);
     }
   }
 
@@ -58,14 +62,20 @@ class OrderSync extends EventEmitter {
     return [...this.orders.values()].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   }
 
-  /** Put fresh copies from Shopify into the mirror and tell the UI. */
+  /**
+   * Put fresh copies from Shopify into the mirror and tell the UI.
+   * lastSync is NOT moved here: only a poll may move it (see pollOnce), otherwise an order we
+   * just edited would push it past a new order Shopify hasn't indexed yet, and that order would
+   * never be fetched.
+   */
   upsert(orders, { notify = false } = {}) {
     const fresh = [];
+    const recent = Date.now() - NEW_ORDER_WINDOW_MS;
     for (const o of orders) {
       const isNew = !this.orders.has(o.id);
       this.orders.set(o.id, o);
-      if (isNew && notify && !this.suppressNotify.has(o.id)) fresh.push(o);
-      if (!this.lastSync || o.updatedAt > this.lastSync) this.lastSync = o.updatedAt;
+      const createdRecently = new Date(o.createdAt).getTime() >= recent;
+      if (isNew && notify && createdRecently && !this.suppressNotify.has(o.id)) fresh.push(o);
     }
     if (orders.length) {
       this.saveCache();
@@ -94,8 +104,11 @@ class OrderSync extends EventEmitter {
         const old = this.orders.get(o.id);
         return !old || old.updatedAt !== o.updatedAt;
       });
-      if (firstRun && !orders.length) this.lastSync = new Date().toISOString();
       this.upsert(changed, { notify: !firstRun && !!prev });
+      // advance only from what this query returned (Shopify's clock, not ours)
+      for (const o of orders) if (!this.lastSync || o.updatedAt > this.lastSync) this.lastSync = o.updatedAt;
+      if (firstRun && !orders.length) this.lastSync = new Date().toISOString();
+      if (this.lastSync !== prev) this.saveCache();
       this.emit('status', { ok: true, at: new Date().toISOString(), count: this.orders.size });
     } catch (e) {
       this.emit('status', { ok: false, at: new Date().toISOString(), error: e.message });

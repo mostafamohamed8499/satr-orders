@@ -220,7 +220,7 @@ handle('areas:list', () => AREAS);
 // Every change goes to Shopify first; the UI gets the order only after Shopify confirms (re-read).
 handle('orders:markDeposit', async (id, amount) => {
   requireId(id);
-  const n = Number(amount);
+  const n = Number(O.toLatinDigits(amount));
   if (!Number.isFinite(n) || n <= 0) throw new Error('مبلغ العربون غير صالح');
   const clean = Number.isInteger(n) ? String(n) : n.toFixed(2);
   await client.addTags(id, [`deposit-${clean}`]);
@@ -302,9 +302,6 @@ handle('bh:export', async (rows) => {
   sync.upsert(fresh);
   const byId = new Map(fresh.map((o) => [o.id, o]));
 
-  // Block the whole export if any row is missing an area / phone, and say which ones.
-  const problems = O.exportProblems(rows, byId, AREA_SET);
-  if (problems.length) throw new Error('صلّح الأوردرات دي الأول:\n' + problems.map((p) => `${p.name}: ${p.issues.join('، ')}`).join('\n'));
   const skipped = [];
   let ready = rows.filter((r) => {
     const o = byId.get(r.id);
@@ -314,6 +311,10 @@ handle('bh:export', async (rows) => {
     return true;
   });
   if (!ready.length) return { file: null, exported: [], skipped };
+
+  // Block the export if any remaining row is missing an area / phone, and say which ones.
+  const problems = O.exportProblems(ready, byId, AREA_SET);
+  if (problems.length) throw new Error('صلّح الأوردرات دي الأول:\n' + problems.map((p) => `${p.name}: ${p.issues.join('، ')}`).join('\n'));
 
   // 2) Ask where to save before touching Shopify, so "cancel" changes nothing.
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
@@ -339,8 +340,8 @@ handle('bh:export', async (rows) => {
         area: r.area,
         address: r.address || [O.fullAddress(o), o.city].filter(Boolean).join('، '),
         content: r.content || O.itemsSummary(o),
-        qty: Number(r.qty) || O.pieceCount(o),
-        value: Number(r.value),
+        qty: Number(O.toLatinDigits(r.qty)) || O.pieceCount(o),
+        value: Number(O.toLatinDigits(r.value)),
       };
     });
   const writeSheet = async (list) => {
@@ -391,20 +392,26 @@ handle('bh:export', async (rows) => {
 handle('products:list', () => client.products());
 
 handle('orders:createMessageOrder', async (form) => {
-  const lines = (form.lines || []).filter((l) => l.variantId && Number(l.quantity) > 0);
+  const qty = (v) => Math.floor(Number(O.toLatinDigits(v)));
+  const lines = (form.lines || []).filter((l) => l.variantId && qty(l.quantity) > 0);
   if (!lines.length) throw new Error('ضيف منتج واحد على الأقل');
   for (const k of ['name', 'phone', 'address', 'city', 'provinceCode']) {
     if (!String(form[k] || '').trim()) throw new Error('كمّل بيانات العميل (الاسم، الموبايل، العنوان، المدينة، المحافظة)');
   }
   const phoneLocal = O.localPhone(form.phone);
   if (!/^01\d{9}$/.test(phoneLocal)) throw new Error('رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 01');
-  const deposit = Number(form.deposit) || 0;
+  const depositRaw = O.toLatinDigits(form.deposit).trim();
+  const deposit = depositRaw === '' ? 0 : Number(depositRaw);
+  if (!Number.isFinite(deposit) || deposit < 0) throw new Error('مبلغ العربون المدفوع غلط');
+  const shippingRaw = O.toLatinDigits(form.shipping).trim();
+  const shipping = shippingRaw === '' ? 0 : Number(shippingRaw);
+  if (!Number.isFinite(shipping) || shipping < 0) throw new Error('سعر الشحن غلط');
   const [firstName, ...rest] = String(form.name).trim().split(/\s+/);
   const address = {
     firstName,
     lastName: rest.join(' ') || '-',
-    address1: String(form.address).trim(),
-    city: String(form.city).trim(),
+    address1: O.toLatinDigits(String(form.address).trim()),
+    city: O.toLatinDigits(String(form.city).trim()),
     provinceCode: String(form.provinceCode).trim(),
     countryCode: 'EG',
     phone: '+2' + phoneLocal,
@@ -412,12 +419,12 @@ handle('orders:createMessageOrder', async (form) => {
   const tags = ['whatsapp-order'];
   if (deposit > 0) tags.push(`deposit-${Number.isInteger(deposit) ? deposit : deposit.toFixed(2)}`);
   const input = {
-    lineItems: lines.map((l) => ({ variantId: l.variantId, quantity: Number(l.quantity) })),
+    lineItems: lines.map((l) => ({ variantId: l.variantId, quantity: qty(l.quantity) })),
     shippingAddress: address,
     billingAddress: address,
     tags,
-    note: String(form.note || '').trim() || undefined,
-    shippingLine: { title: 'شحن', price: Number(form.shipping) || 0 },
+    note: O.toLatinDigits(String(form.note || '').trim()) || undefined,
+    shippingLine: { title: 'شحن', price: shipping },
   };
   const result = await client.createMessageOrder(input);
   sync.suppressNotify.add(result.orderId);

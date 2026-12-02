@@ -151,6 +151,10 @@ npm run icons
   - أي جهاز جديد بياخد قايمة بلاك هورس الجاهزة.
   - لو عدّلتي الأسعار على جهاز، عدّليها على التاني كمان.
 
+## الأرقام العربي
+
+تقدري تكتبي الأرقام بالكيبورد العربي (٠١٢٣…) في أي خانة من غير ما تغيّري اللغة. البرنامج بيحوّلها لأرقام إنجليزي (0123…) وانتي بتكتبي، في المبالغ والموبايل والعنوان والبحث. خانات الأرقام كمان بتشيل أي حروف تتكتب فيها بالغلط.
+
 ## 6) عمل نسخة ماك وويندوز
 
 أسهل طريقة على الماك: دبل كليك على `build-and-install.command`. بيشغّل الاختبارات، ويعمل نسخة الماك والويندوز، ويسطّب البرنامج في /Applications، والسجل بيتكتب في `build.log`.
@@ -159,13 +163,13 @@ npm run icons
 npm run dist:mac
 ```
 
-بيطلع `dist/Satr Orders-1.4.1-arm64.dmg` و `dist/Satr Orders-1.4.1.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
+بيطلع `dist/Satr Orders-1.4.2-arm64.dmg` و `dist/Satr Orders-1.4.2.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
 
 ```bash
 npm run dist:win
 ```
 
-بيطلع `dist/Satr Orders Setup 1.4.1.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
+بيطلع `dist/Satr Orders Setup 1.4.2.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
 
 ## 7) الاختبارات
 
