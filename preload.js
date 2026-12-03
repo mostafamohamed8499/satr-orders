@@ -28,6 +28,13 @@ contextBridge.exposeInMainWorld('satr', {
   getLoginItem: call('app:getLoginItem'),
   setLoginItem: call('app:setLoginItem'),
 
+  applyLifecycle: call('lifecycle:apply'),
+  ordersByNumbers: call('orders:byNumbers'),
+  restockOrders: call('lifecycle:restock'),
+  openStatement: call('statement:open'),
+  settleFromStatement: call('statement:settle'),
+  exportReport: call('reports:export'),
+
   listProducts: call('products:list'),
   createMessageOrder: call('orders:createMessageOrder'),
 

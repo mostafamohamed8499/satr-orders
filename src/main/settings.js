@@ -25,6 +25,8 @@ const DEFAULTS = {
   bhNotes: 'المعاينة قبل الدفع - استبدال فقط - الاتصال قبل الوصول',
   defaultShipping: 70,
   sound: true,
+  courierName: 'بلاك هورس', // shown in the settlement tab
+  returnsChaseDays: 7, // returns on the way back longer than this are shown in red
   theme: 'system', // 'system' | 'light' | 'dark'
   language: 'ar', // interface language: 'ar' | 'en'
   brandColor: '#6e4b3b', // accent color of the app (buttons, highlights)

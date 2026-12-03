@@ -569,13 +569,225 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual(ops, ['create', 'complete', 'create']);
   });
 
+  console.log('\nAfter shipping: delivered / returned / received / settled');
+  const LC = require('../src/shared/lifecycle');
+  const { writeWorkbook, readFirstSheet } = require('../src/main/xlsx');
+  const base = (over = {}) => ({ id: 'gid://shopify/Order/' + (over.n || 1), name: '#' + (over.n || 1), tags: [], items: [{ title: 'خمار', quantity: 1, price: 400 }], total: 470, phone: '01001234567', createdAt: '2026-11-01T10:00:00Z', ...over });
+
+  await test('states move only forward and in order; cancelled orders are blocked', () => {
+    const unshipped = base({ tags: ['deposit-200'] });
+    const shipped = base({ tags: ['deposit-200', 'shipped'] });
+    const delivered = base({ tags: ['shipped', 'delivered'] });
+    const returned = base({ tags: ['shipped', 'returned'] });
+    assert.strictEqual(LC.blockReason(unshipped, 'delivered'), 'لسه ما اتشحنش');
+    assert.strictEqual(LC.blockReason(unshipped, 'returned'), 'لسه ما اتشحنش');
+    assert.strictEqual(LC.blockReason(shipped, 'delivered'), null);
+    assert.strictEqual(LC.blockReason(shipped, 'returned'), null);
+    assert.strictEqual(LC.blockReason(shipped, 'returnReceived'), 'مش متعلّم إنه مرتجع');
+    assert.strictEqual(LC.blockReason(shipped, 'settled'), 'مش متعلّم إنه اتسلّم');
+    assert.strictEqual(LC.blockReason(delivered, 'returned'), 'متعلّم إنه اتسلّم');
+    assert.strictEqual(LC.blockReason(delivered, 'delivered'), 'متعلّم إنه اتسلّم قبل كده');
+    assert.strictEqual(LC.blockReason(delivered, 'settled'), null);
+    assert.strictEqual(LC.blockReason(returned, 'delivered'), 'متعلّم إنه مرتجع');
+    assert.strictEqual(LC.blockReason(returned, 'returnReceived'), null);
+    assert.strictEqual(LC.blockReason(base({ tags: ['shipped', 'returned', 'return-received'] }), 'returnReceived'), 'المرتجع اتستلم قبل كده');
+    assert.strictEqual(LC.blockReason(base({ tags: ['shipped', 'delivered', 'cod-settled'] }), 'settled'), 'اتحصّل قبل كده');
+    for (const a of LC.ACTIONS) assert.strictEqual(LC.blockReason(base({ tags: ['shipped', 'returned', 'delivered'], cancelledAt: '2026-11-02' }), a), 'الأوردر ملغي');
+  });
+  await test('order status: returned / delivered come after shipped in the pipeline', () => {
+    assert.strictEqual(O.orderStatus(base({ tags: ['deposit-200', 'shipped', 'delivered'] })), 'delivered');
+    assert.strictEqual(O.orderStatus(base({ tags: ['deposit-200', 'shipped', 'returned', 'return-received'] })), 'returned');
+    assert.strictEqual(O.orderStatus(base({ tags: ['shipped', 'returned'], cancelledAt: 'x' })), 'cancelled');
+  });
+  await test('each action writes its tag and metafields; returned needs a reason, settled a valid date', () => {
+    const now = new Date('2026-12-04T09:00:00Z');
+    assert.deepStrictEqual(LC.planAction('delivered', {}, now), { tags: ['delivered'], metafields: { delivered_at: '2026-12-04T09:00:00.000Z' } });
+    assert.throws(() => LC.planAction('returned', {}), /اختاري سبب المرتجع/);
+    assert.throws(() => LC.planAction('returned', { reason: 'hacked' }), /اختاري سبب المرتجع/);
+    assert.deepStrictEqual(LC.planAction('returned', { reason: 'refused' }, now).metafields, { return_reason: 'refused', returned_at: '2026-12-04T09:00:00.000Z' });
+    assert.deepStrictEqual(LC.planAction('returnReceived', {}, now).tags, ['return-received']);
+    const st = LC.planAction('settled', { date: '2026-12-03', ref: ' TR-55 ' }, now);
+    assert.deepStrictEqual(st, { tags: ['cod-settled'], metafields: { settled_at: '2026-12-03T00:00:00.000Z', settlement_ref: 'TR-55' } });
+    assert.throws(() => LC.planAction('settled', { date: 'not a date' }), /تاريخ التحصيل غلط/);
+    for (const k of ['delivered_at', 'returned_at', 'return_received_at', 'settled_at']) assert.strictEqual(LC.METAFIELD_TYPES[k], 'date_time');
+    assert.strictEqual(LC.METAFIELD_TYPES.restocked, 'boolean');
+  });
+  await test('returns lists: on the way back vs received, newest first', () => {
+    const a = base({ n: 1, tags: ['shipped', 'returned'], returnedAt: '2026-11-20T00:00:00Z' });
+    const b = base({ n: 2, tags: ['shipped', 'returned'], returnedAt: '2026-11-25T00:00:00Z' });
+    const c = base({ n: 3, tags: ['shipped', 'returned', 'return-received'], returnedAt: '2026-11-10T00:00:00Z', returnReceivedAt: '2026-11-15T00:00:00Z' });
+    const d = base({ n: 4, tags: ['shipped', 'delivered'] });
+    const l = LC.returnsLists([a, b, c, d]);
+    assert.deepStrictEqual(l.inTransit.map((o) => o.name), ['#2', '#1']);
+    assert.deepStrictEqual(l.received.map((o) => o.name), ['#3']);
+    assert.strictEqual(LC.daysSince('2026-11-20T00:00:00Z', new Date('2026-11-28T12:00:00Z').getTime()), 8);
+  });
+  await test('repeat refuser: a refused/unreachable return on the same phone warns open orders, any phone format', () => {
+    const old = base({ n: 10, phone: '+201001234567', tags: ['shipped', 'returned'], returnReason: 'refused', createdAt: '2026-10-01T00:00:00Z' });
+    const exch = base({ n: 11, phone: '01112223334', tags: ['shipped', 'returned'], returnReason: 'exchange', createdAt: '2026-10-01T00:00:00Z' });
+    const idx = LC.refuserIndex([old, exch]);
+    assert.deepStrictEqual(LC.warningFor(base({ n: 12, phone: '٠١٠٠١٢٣٤٥٦٧', createdAt: '2026-11-01T00:00:00Z' }), idx).map((r) => r.name), ['#10']);
+    assert.deepStrictEqual(LC.warningFor(old, idx), [], 'not about itself');
+    assert.deepStrictEqual(LC.warningFor(base({ n: 13, phone: '01112223334', createdAt: '2026-11-01T00:00:00Z' }), idx), [], 'exchange does not count');
+    assert.deepStrictEqual(LC.warningFor(base({ n: 9, phone: '01001234567', tags: ['shipped', 'delivered'] }), idx), [], 'only orders still in progress');
+    assert.deepStrictEqual(LC.warningFor(base({ n: 8, phone: '01001234567', createdAt: '2026-09-01T00:00:00Z', tags: ['shipped'] }), idx).map((r) => r.name), ['#10'], 'even if created before the refusal');
+  });
+  await test('return stats: rate, governorates (min 3 outcomes) and reasons in the window', () => {
+    const now = new Date('2026-12-04T00:00:00Z').getTime();
+    const mk = (n, gov, ret, reason, daysAgo) => base({ n, province: gov, tags: ['shipped', ret ? 'returned' : 'delivered'], returnReason: ret ? reason : '', [ret ? 'returnedAt' : 'deliveredAt']: new Date(now - daysAgo * 86400e3).toISOString() });
+    const list = [mk(1, 'Cairo', true, 'refused', 3), mk(2, 'Cairo', false, '', 4), mk(3, 'Cairo', false, '', 5), mk(4, 'Cairo', true, 'unreachable', 6),
+      mk(5, 'Giza', true, 'refused', 2), mk(6, 'Alexandria', false, '', 1), mk(7, 'Cairo', true, 'refused', 60)];
+    const s30 = LC.returnStats(list, 30, now);
+    assert.deepStrictEqual([s30.delivered, s30.returned, s30.rate], [3, 3, 50]);
+    assert.deepStrictEqual(s30.byGov.map((g) => [g.gov, g.rate]), [['Cairo', 50]]);
+    assert.deepStrictEqual(s30.reasons.map((r) => [r.key, r.count]), [['refused', 2], ['unreachable', 1]]);
+    assert.strictEqual(LC.returnStats(list, 90, now).returned, 4);
+    const mixed = [mk(20, 'Cairo', true, 'refused', 1), { ...mk(21, '', false, '', 1), bhArea: ' ( القاهرة ) مدينة نصر' }, { ...mk(22, 'C', false, '', 1), provinceCode: 'C' }];
+    assert.deepStrictEqual(LC.returnStats(mixed, 30, now).byGov.map((g) => [g.gov, g.total]), [['القاهرة', 3]], 'Cairo / القاهرة / C are one governorate');
+  });
+  await test('settlement: delivered and not settled, total owed = amount to collect, oldest first', () => {
+    const a = base({ n: 1, tags: ['shipped', 'delivered', 'deposit-200'], deliveredAt: '2026-11-20T00:00:00Z' });
+    const b = base({ n: 2, tags: ['shipped', 'delivered'], deliveredAt: '2026-11-10T00:00:00Z', total: 300 });
+    const c = base({ n: 3, tags: ['shipped', 'delivered', 'cod-settled'] });
+    const g = LC.settlementSummary([a, b, c, base({ n: 4, tags: ['shipped'] })], 'بلاك هورس');
+    assert.strictEqual(g.length, 1);
+    assert.deepStrictEqual(g[0].orders.map((o) => o.name), ['#2', '#1']);
+    assert.strictEqual(g[0].total, 570); // 300 + (470 − 200)
+    assert.strictEqual(g[0].oldest, '2026-11-10T00:00:00Z');
+    assert.deepStrictEqual(LC.settlementSummary([c], 'x'), []);
+  });
+  await test('courier statement: Arabic headers, Arabic digits, amounts with currency, blank/total lines', () => {
+    const csv = '﻿كود التاجر;موبايل المستلم;المبلغ المحصل;رسوم الشحن\n1001;01001234567;٢٧٠ ج.م;65\n;;1,500.50;\n;01112223334;300;65\n1003;;abc;0\n';
+    const table = LC.parseCsv(csv);
+    assert.deepStrictEqual(table[0], ['كود التاجر', 'موبايل المستلم', 'المبلغ المحصل', 'رسوم الشحن']);
+    const p = LC.parseStatement(table);
+    assert.deepStrictEqual(p.missing, []);
+    assert.deepStrictEqual(p.rows.map((r) => [r.order, r.phone, r.collected, r.shippingFee]), [['1001', '01001234567', 270, 65], ['', '01112223334', 300, 65]]);
+    assert.deepStrictEqual(p.errors.map((e) => [e.line, e.field]), [[5, 'collected']]);
+    assert.deepStrictEqual(LC.parseStatement([['الاسم', 'العنوان']]).missing, ['order', 'collected']);
+    assert.strictEqual(LC.parseAmount('EGP 45'), 45);
+    assert.strictEqual(LC.parseAmount('x'), null);
+  });
+  await test('statement matching: by number, by phone, amount differences, already settled, not shipped, unknown', () => {
+    const orders = [
+      base({ n: 1001, tags: ['shipped', 'deposit-200'], total: 470 }),              // expects 270, not yet delivered
+      base({ n: 1002, tags: ['shipped', 'delivered'], total: 500, phone: '01112223334' }),
+      base({ n: 1003, tags: ['shipped', 'delivered', 'cod-settled'], total: 300 }),
+      base({ n: 1004, tags: ['deposit-200'], total: 470 }),
+    ];
+    const rows = [
+      { line: 2, order: '1001', phone: '', collected: 270 },
+      { line: 3, order: '', phone: '01112223334', collected: 450 },
+      { line: 4, order: '1003', phone: '', collected: 300 },
+      { line: 5, order: '1004', phone: '', collected: 270 },
+      { line: 6, order: '9999', phone: '', collected: 100 },
+      { line: 7, order: '1001', phone: '', collected: 270 },
+    ];
+    const m = LC.matchStatement(rows, orders);
+    assert.deepStrictEqual(m.map((x) => x.status), ['matched', 'diff', 'settled', 'blocked', 'unmatched', 'unmatched']);
+    assert.strictEqual(m[0].needsDelivered, true);
+    assert.strictEqual(m[1].by, 'phone');
+    assert.strictEqual(m[1].diff, -50);
+    assert.strictEqual(m[3].why, 'لسه ما اتشحنش');
+  });
+  await test('returns / settlements reports: date range, columns, values', () => {
+    const r = base({ n: 5, tags: ['shipped', 'returned', 'return-received', 'deposit-200'], returnReason: 'refused', returnedAt: '2026-11-20T10:00:00Z', returnReceivedAt: '2026-11-22T10:00:00Z', restocked: true, province: 'Cairo' });
+    const s = base({ n: 6, tags: ['shipped', 'delivered', 'cod-settled'], deliveredAt: '2026-11-18T10:00:00Z', settledAt: '2026-11-25T00:00:00Z', settlementRef: 'TR-1' });
+    const rr = LC.returnsReport([r, s], '2026-11-01', '2026-11-30');
+    assert.strictEqual(rr.headers.length, rr.rows[0].length);
+    assert.deepStrictEqual(rr.rows[0].slice(6), ['رفض الاستلام', '2026-11-20', '2026-11-22', 200, 1, 'نعم']);
+    assert.strictEqual(LC.returnsReport([r], '2026-11-21', '2026-11-30').rows.length, 0);
+    assert.deepStrictEqual(LC.settlementsReport([r, s], '2026-11-25', '2026-11-25').rows, [['#6', undefined, '01001234567', '2026-11-18', '2026-11-25', 'TR-1', 470, 0, 470]]);
+  });
+  await test('xlsx: a written workbook reads back the same (Arabic, numbers, empty cells)', async () => {
+    const buf = await writeWorkbook([{ name: 'المرتجعات', headers: ['الأوردر', 'المبلغ', 'ملاحظة'], rows: [['#1', 470, ''], ['#2', 12.5, 'سطر "مهم" & <تمام>']], rtl: true }]);
+    fs.writeFileSync(path.join(OUT, 'sample-report.xlsx'), buf);
+    assert.deepStrictEqual(await readFirstSheet(buf), [['الأوردر', 'المبلغ', 'ملاحظة'], ['#1', '470', ''], ['#2', '12.5', 'سطر "مهم" & <تمام>']]);
+    const bh = await readFirstSheet(fs.readFileSync(path.join(ROOT, 'assets/UploadOrders.xlsx')));
+    assert.strictEqual(bh[0][0], 'كود التاجر', 'reads shared strings of a real Excel file');
+    const sofficeR = findSoffice();
+    if (sofficeR) {
+      // LibreOffice opens the report and sees the same cells (converted to CSV)
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'satr-rep-'));
+      fs.writeFileSync(path.join(dir, 'r.xlsx'), buf);
+      const profile = 'file://' + path.join(dir, 'profile');
+      execFileSync(sofficeR, ['--headless', '--norestore', `-env:UserInstallation=${profile}`, '--convert-to', 'csv:Text - txt - csv (StarCalc):44,34,76', '--outdir', dir, path.join(dir, 'r.xlsx')], { timeout: 180000, stdio: 'pipe' });
+      const csvOut = fs.readFileSync(path.join(dir, 'r.csv'), 'utf8').trim().split(/\r?\n/);
+      assert.deepStrictEqual(csvOut, ['الأوردر,المبلغ,ملاحظة', '#1,470,', '#2,12.5,"سطر ""مهم"" & <تمام>"']);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  console.log('\nShopify: lifecycle writes and restock');
+  await test('a lifecycle step writes metafields first and the tag last (no tag if metafields fail)', async () => {
+    const ops = [];
+    let failMeta = false;
+    mockFetch((url, body) => {
+      if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
+      const q = body.query;
+      if (q.includes('metafieldsSet')) { ops.push(['meta', body.variables.m.map((m) => `${m.namespace}.${m.key}:${m.type}=${m.value}`)]); return [200, { data: { metafieldsSet: { metafields: [], userErrors: failMeta ? [{ field: ['value'], message: 'bad' }] : [] } } }]; }
+      if (q.includes('tagsAdd')) { ops.push(['tag', body.variables.tags]); return [200, { data: { tagsAdd: { node: { id: 'x' }, userErrors: [] } } }]; }
+      return [500, {}];
+    });
+    const c = new ShopifyClient(() => cfg);
+    await c.applyLifecycle('gid://shopify/Order/1', LC.planAction('returned', { reason: 'refused' }, new Date('2026-12-04T00:00:00Z')));
+    assert.deepStrictEqual(ops, [['meta', ['satr.return_reason:single_line_text_field=refused', 'satr.returned_at:date_time=2026-12-04T00:00:00.000Z']], ['tag', ['returned']]]);
+    failMeta = true;
+    ops.length = 0;
+    await assert.rejects(() => c.applyLifecycle('gid://shopify/Order/1', LC.planAction('delivered')), /bad/);
+    assert.deepStrictEqual(ops.map((o) => o[0]), ['meta']);
+  });
+  await test('restock: tracked items only, primary location, same idempotency key on retry, then restocked=true', async () => {
+    const sent = [];
+    let restocked = null;
+    mockFetch((url, body) => {
+      if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
+      const q = body.query;
+      if (q.includes('order(id')) return [200, { data: { order: { id: body.variables.id, name: '#7', restocked: restocked, lineItems: { nodes: [
+        { currentQuantity: 2, variant: { inventoryItem: { id: 'gid://shopify/InventoryItem/1', tracked: true } } },
+        { currentQuantity: 1, variant: { inventoryItem: { id: 'gid://shopify/InventoryItem/1', tracked: true } } },
+        { currentQuantity: 1, variant: { inventoryItem: { id: 'gid://shopify/InventoryItem/2', tracked: false } } },
+        { currentQuantity: 0, variant: { inventoryItem: { id: 'gid://shopify/InventoryItem/3', tracked: true } } },
+      ] } } } }];
+      if (q.includes('location {')) return [200, { data: { location: { id: 'gid://shopify/Location/9', name: 'Main' } } }];
+      if (q.includes('inventoryAdjustQuantities')) {
+        assert.ok(q.includes('@idempotent(key: $key)'));
+        sent.push(body.variables);
+        return [200, { data: { inventoryAdjustQuantities: { userErrors: [], inventoryAdjustmentGroup: { createdAt: 'x' } } } }];
+      }
+      if (q.includes('metafieldsSet')) { restocked = { value: 'true' }; return [200, { data: { metafieldsSet: { metafields: [], userErrors: [] } } }]; }
+      return [500, {}];
+    });
+    const c = new ShopifyClient(() => cfg);
+    const r1 = await c.restockOrder('gid://shopify/Order/7');
+    assert.deepStrictEqual(r1, { pieces: 3, already: false });
+    assert.deepStrictEqual(sent[0].input.changes, [{ inventoryItemId: 'gid://shopify/InventoryItem/1', locationId: 'gid://shopify/Location/9', delta: 3, changeFromQuantity: null }]);
+    assert.strictEqual(sent[0].input.reason, 'restock');
+    assert.deepStrictEqual(await c.restockOrder('gid://shopify/Order/7'), { pieces: 0, already: true }, 'second time: skipped');
+    restocked = null; // e.g. the metafield write was lost: Shopify gets the same key again
+    await c.restockOrder('gid://shopify/Order/7');
+    assert.strictEqual(sent.length, 2);
+    assert.strictEqual(sent[0].key, sent[1].key);
+    assert.match(sent[0].key, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+  await test('older orders are looked up by number for the statement', async () => {
+    const qs = [];
+    mockFetch((url, body) => {
+      if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
+      qs.push(body.variables.q);
+      return [200, { data: { orders: { nodes: [], pageInfo: { hasNextPage: false } } } }];
+    });
+    await new ShopifyClient(() => cfg).ordersByNumbers(['#1001', '1002', '1001', 'abc']);
+    assert.deepStrictEqual(qs, ['name:#1001 OR name:#1002']);
+  });
+
   console.log('\nLanguage');
   const I = require('../src/shared/i18n');
   const EN = require('../src/shared/strings-en');
   I.setDictionary(EN, EN.HTML);
   await test('every t() string has an English entry, with the same {placeholders}', () => {
     const keys = new Set();
-    for (const f of ['main.js', 'renderer/app.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js']) {
+    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js']) {
       const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
       for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
     }
@@ -583,6 +795,25 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual([...keys].filter((k) => /[؀-ۿ]/.test(k) && !norm.has(I.norm(k))), []);
     const ph = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
     assert.deepStrictEqual(Object.entries(EN).filter(([k, v]) => typeof v === 'string' && ph(k) !== ph(v)).map(([k]) => k), []);
+  });
+  await test('every Arabic text in lifecycle.js and the new screens has an English entry', () => {
+    const norm = new Set(Object.keys(EN).map(I.norm));
+    // lifecycle.js without the statement column-name synonyms (they match file headers, they are not interface text)
+    const life = fs.readFileSync(path.join(ROOT, 'src/shared/lifecycle.js'), 'utf8');
+    const lifeUi = life.slice(0, life.indexOf('const headerNorm')) + life.slice(life.indexOf('function detectColumns'));
+    const src = lifeUi + fs.readFileSync(path.join(ROOT, 'renderer/returns.js'), 'utf8');
+    // every quoted Arabic literal (labels, reasons, statuses, report headers)
+    const lits = [...src.matchAll(/'([^'\n]*[؀-ۿ][^'\n]*)'/g)].map((m) => m[1]).filter((k) => !/^\s*(ج\.م|جم|جنيه)/.test(k));
+    const exempt = new Set(['egp|le|l\\.e|ج\\.م|جم|جنيه']);
+    const missing = [...new Set(lits)].filter((k) => !exempt.has(k) && !norm.has(I.norm(k)) && !/[|\\]/.test(k));
+    assert.deepStrictEqual(missing, []);
+    // plain Arabic text in index.html (translated by translateTree)
+    const html = fs.readFileSync(path.join(ROOT, 'renderer/index.html'), 'utf8');
+    for (const id of ['view-returns', 'view-settle']) {
+      const block = html.slice(html.indexOf(`id="${id}"`), html.indexOf('</section>', html.indexOf(`id="${id}"`)));
+      const texts = [...block.matchAll(/>([^<>]*[؀-ۿ][^<>]*)</g)].map((m) => I.norm(m[1])).filter(Boolean);
+      assert.deepStrictEqual(texts.filter((k) => !norm.has(k)), [], id);
+    }
   });
   await test('errors follow the language; WhatsApp message and label stay Arabic', async () => {
     I.setLang('en');

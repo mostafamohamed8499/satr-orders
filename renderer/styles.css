@@ -41,6 +41,8 @@
   --awaiting: #95570c;  --awaiting-bg: #fbefdc;
   --deposit: #2c6c4d;   --deposit-bg: #e1f0e6;
   --shipped: #33547e;   --shipped-bg: #e3eaf4;
+  --delivered: #1f6b6b; --delivered-bg: #ddf0ee;
+  --returned: #8a3f6a;  --returned-bg: #f6e4ee;
   --cancelled: #85796f; --cancelled-bg: #efe9e5;
   --danger: #a63b2a;    --danger-bg: #fbecea;
   --wa: #1c8f50;
@@ -86,6 +88,8 @@
   --awaiting: #e9b46c;  --awaiting-bg: #3a2b16;
   --deposit: #7fc9a0;   --deposit-bg: #18301f;
   --shipped: #93b3dd;   --shipped-bg: #1c2839;
+  --delivered: #79cfc6; --delivered-bg: #15302e;
+  --returned: #e39ac4;  --returned-bg: #36192b;
   --cancelled: #a99b91; --cancelled-bg: #2e2824;
   --danger: #ef8b79;    --danger-bg: #3b1e19;
 }
@@ -207,11 +211,13 @@ main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .step.awaiting .n { color: var(--awaiting); }
 .step.deposit .n  { color: var(--deposit); }
 .step.shipped .n  { color: var(--shipped); }
+.step.delivered .n { color: var(--delivered); }
 .step:hover { background: var(--surface); border-color: var(--line-strong); }
 .step.active { box-shadow: none; }
 .step.awaiting.active { background: var(--awaiting-bg); border-color: color-mix(in srgb, var(--awaiting) 35%, transparent); }
 .step.deposit.active  { background: var(--deposit-bg);  border-color: color-mix(in srgb, var(--deposit) 35%, transparent); }
 .step.shipped.active  { background: var(--shipped-bg);  border-color: color-mix(in srgb, var(--shipped) 35%, transparent); }
+.step.delivered.active { background: var(--delivered-bg); border-color: color-mix(in srgb, var(--delivered) 35%, transparent); }
 .step.active .l { color: var(--ink); font-weight: 600; }
 
 .sides { display: flex; align-items: center; gap: 4px; }
@@ -289,6 +295,8 @@ table.orders.list td.status { overflow: visible; }
 .badge.deposit   { background: var(--deposit-bg);   color: var(--deposit); }
 .badge.shipped   { background: var(--shipped-bg);   color: var(--shipped); }
 .badge.cancelled { background: var(--cancelled-bg); color: var(--cancelled); }
+.badge.delivered { background: var(--delivered-bg); color: var(--delivered); }
+.badge.returned  { background: var(--returned-bg);  color: var(--returned); }
 .badge.small { font-size: 12px; font-weight: 500; padding: 1px 9px; background: var(--surface-2); color: var(--ink-2); border: 1px solid var(--line); }
 .badge.small::before { display: none; }
 
@@ -439,3 +447,49 @@ table.lines button { min-height: 30px; padding: 0 10px; }
 .langswitch:hover { background: var(--rose-tint); color: var(--ink); }
 /* In the English layout, text fields still show Arabic right-to-left (fields added later included). */
 :root[dir="ltr"] input:not([type]), :root[dir="ltr"] input[type="text"], :root[dir="ltr"] input[type="search"], :root[dir="ltr"] textarea { unicode-bidi: plaintext; text-align: start; }
+
+/* ───── after shipping: returns, settlement, dialog ───── */
+.navcount { margin-inline-start: auto; min-width: 22px; padding: 0 7px; border-radius: 999px; background: var(--danger-solid); color: #fff; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
+.riskchip { display: inline-block; margin-inline-start: 6px; padding: 0 8px; border-radius: 999px; background: var(--danger-bg); color: var(--danger); font-size: 12px; font-weight: 600; line-height: 20px; vertical-align: 1px; }
+.drawer .card.risk { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); background: var(--danger-bg); color: var(--danger); }
+.drawer .card.risk h3 { color: var(--danger); }
+.drawer .card.risk .hint { color: var(--danger); opacity: .85; }
+
+.stats, .owed { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1.2fr) minmax(220px, 1.2fr); gap: 16px; padding: 0 24px 16px; }
+.owed { grid-template-columns: minmax(260px, 520px); }
+.statcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 18px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 6px; }
+.statcard h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.statcard .big { font-size: 34px; font-weight: 700; line-height: 1.1; color: var(--returned); }
+.statcard.owe .big { color: var(--delivered); }
+.statcard .muted { font-size: 13.5px; }
+.statcard .seg { margin-bottom: 4px; }
+.bar { position: relative; display: flex; justify-content: space-between; gap: 10px; padding: 4px 8px; border-radius: 6px; font-size: 13.5px; overflow: hidden; }
+.bar i { position: absolute; inset-block: 0; inset-inline-start: 0; width: var(--w); background: var(--returned-bg); z-index: 0; border-radius: 6px; }
+.bar span { position: relative; z-index: 1; }
+
+#rTabs .num { margin-inline-start: 4px; color: var(--muted); font-weight: 500; }
+table.returns tbody tr.late td { color: var(--danger); }
+table.returns tbody tr.late { background: var(--danger-bg); }
+table.returns tbody tr.late td:first-child { box-shadow: inset -3px 0 0 var(--danger); }
+:root[dir="ltr"] table.returns tbody tr.late td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+table.returns td.clip, table.settle td.clip { max-width: 220px; }
+table.returns td.clip span, table.settle td.clip span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.returns td.clip .where, table.settle td.clip .where { font-size: 13px; color: var(--muted); }
+
+.statement { display: flex; flex-direction: column; gap: 14px; padding: 0 24px 24px; min-height: 0; overflow: auto; }
+.statement .tablewrap { margin: 0; flex: none; max-height: 52vh; }
+.statement .chip { padding: 2px 10px; }
+.chip.ok { background: var(--deposit-bg); color: var(--deposit); border-color: transparent; }
+.chip.warn { background: var(--awaiting-bg); color: var(--awaiting); border-color: transparent; }
+.chip.bad { background: var(--danger-bg); color: var(--danger); border-color: transparent; }
+table.statementtbl tr.st-diff { background: var(--awaiting-bg); }
+table.statementtbl tr.st-unmatched td, table.statementtbl tr.st-blocked td { color: var(--muted); }
+table.statementtbl td.neg { color: var(--danger); font-weight: 600; }
+.settlebar { display: flex; flex-direction: column; gap: 6px; }
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 16px; background: rgba(var(--shadow-rgb), .32); }
+.modal { width: min(460px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 20px 22px; box-shadow: 0 24px 60px rgba(var(--shadow-rgb), .28); animation: pop .16s var(--ease); }
+.modal h3 { margin: 0 0 14px; font-size: 17px; }
+.modal .actions { justify-content: flex-end; margin-top: 14px; }
+.modal label.inline { margin: 6px 0; }
+input[type="date"] { min-height: 40px; }

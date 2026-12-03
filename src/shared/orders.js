@@ -6,6 +6,8 @@
     awaiting: 'بانتظار العربون',
     deposit: 'تم دفع العربون',
     shipped: 'تم الشحن',
+    delivered: 'اتسلّم',
+    returned: 'مرتجع',
     cancelled: 'ملغي',
   };
 
@@ -39,6 +41,9 @@
 
   function orderStatus(o) {
     if (o.cancelledAt) return 'cancelled';
+    // after shipping: returned / delivered (see lifecycle.js; tags are only ever added)
+    if (hasTag(o, 'returned')) return 'returned';
+    if (hasTag(o, 'delivered')) return 'delivered';
     if (hasTag(o, 'shipped')) return 'shipped';
     if (depositAmount(o) > 0 || isFullyPaid(o)) return 'deposit';
     return 'awaiting';

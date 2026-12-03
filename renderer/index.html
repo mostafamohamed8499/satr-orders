@@ -15,6 +15,8 @@
       <button data-view="orders" class="active"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg><span>الأوردرات</span></button>
       <button data-view="new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.8 7L4 20l1.1-4A8 8 0 1 1 20 12z"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>أوردر رسائل</span></button>
       <button data-view="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>تصدير بلاك هورس</span></button>
+      <button data-view="returns"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>المرتجعات</span><span class="navcount hidden" id="navReturns"></span></button>
+      <button data-view="settle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg><span>التحصيل</span></button>
       <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>الإعدادات</span></button>
     </nav>
     <button type="button" class="langswitch" id="langToggle" data-no-i18n lang="en">English</button>
@@ -36,6 +38,8 @@
         <span id="bulkCount"></span>
         <button id="bulkLabels">طباعة البواليص</button>
         <button id="bulkExport">تصدير لبلاك هورس</button>
+        <button id="bulkDelivered">اتسلّم</button>
+        <button id="bulkReturned">مرتجع…</button>
         <button id="bulkClear" class="ghost">إلغاء التحديد</button>
       </div>
       <div class="tablewrap">
@@ -119,6 +123,71 @@
     </section>
 
     <!-- SETTINGS -->
+    <!-- RETURNS -->
+    <section id="view-returns" class="view">
+      <header class="topbar">
+        <h2>المرتجعات</h2>
+        <div class="tools">
+          <div class="seg" id="rTabs" role="tablist" aria-label="المرتجعات">
+            <button type="button" data-rtab="transit" role="tab" aria-checked="true">في الطريق <span class="num" id="rCountTransit"></span></button>
+            <button type="button" data-rtab="received" role="tab" aria-checked="false">اتستلم <span class="num" id="rCountReceived"></span></button>
+          </div>
+          <button id="rExport" class="ghost">تصدير Excel</button>
+        </div>
+      </header>
+      <div class="stats" id="rStats"></div>
+      <div class="bulkbar hidden" id="rBulk">
+        <span id="rBulkCount"></span>
+        <button id="rReceive">اتستلم المرتجع</button>
+        <button id="rRestock">رجّع للمخزون</button>
+        <button id="rClear" class="ghost">إلغاء التحديد</button>
+      </div>
+      <div class="tablewrap">
+        <table class="orders returns">
+          <thead>
+            <tr>
+              <th class="chk"><input type="checkbox" id="rAll" /></th>
+              <th>الأوردر</th><th>العميل</th><th>المنطقة</th><th>السبب</th><th>العربون المدفوع</th><th id="rWhenHead">من كام يوم</th><th></th>
+            </tr>
+          </thead>
+          <tbody id="rBody"></tbody>
+        </table>
+        <div class="empty hidden" id="rEmpty">مفيش مرتجعات هنا</div>
+      </div>
+    </section>
+
+    <!-- SETTLEMENT (COD) -->
+    <section id="view-settle" class="view">
+      <header class="topbar">
+        <h2>التحصيل</h2>
+        <div class="tools">
+          <button id="stImport">استيراد كشف حساب</button>
+          <button id="stExport" class="ghost">تصدير Excel</button>
+        </div>
+      </header>
+      <div class="owed" id="stSummary"></div>
+      <div id="stDue">
+        <div class="bulkbar hidden" id="stBulk">
+          <span id="stBulkCount"></span>
+          <button id="stSettle">اتحصّل</button>
+          <button id="stClear" class="ghost">إلغاء التحديد</button>
+        </div>
+        <div class="tablewrap">
+          <table class="orders settle">
+            <thead>
+              <tr>
+                <th class="chk"><input type="checkbox" id="stAll" /></th>
+                <th>الأوردر</th><th>العميل</th><th>تاريخ التسليم</th><th>الإجمالي</th><th>العربون</th><th>المطلوب من شركة الشحن</th>
+              </tr>
+            </thead>
+            <tbody id="stBody"></tbody>
+          </table>
+          <div class="empty hidden" id="stEmpty">مفيش أوردرات مستنية تحصيل</div>
+        </div>
+      </div>
+      <div class="statement hidden" id="stStatement"></div>
+    </section>
+
     <section id="view-settings" class="view">
       <header class="topbar"><h2>الإعدادات</h2></header>
       <div class="form-grid">
@@ -175,6 +244,15 @@
           <div class="actions"><button id="sRatesSave" class="primary">حفظ الأسعار</button></div>
         </div>
         <div class="card">
+          <h3>المرتجعات والتحصيل</h3>
+          <div class="row2">
+            <label>اسم شركة الشحن<input id="sCourier" /></label>
+            <label>تنبيه المرتجع المتأخر بعد (يوم)<input id="sChaseDays" type="text" inputmode="numeric" autocomplete="off" data-num="int" /></label>
+          </div>
+          <p class="hint">المرتجع اللي لسه ما اتستلمش بعد المدة دي بيظهر بالأحمر في «المرتجعات» عشان تتابعي مع شركة الشحن.</p>
+          <div class="actions"><button id="sSave2" class="primary">حفظ</button></div>
+        </div>
+        <div class="card">
           <h3>الشكل</h3>
           <div class="field">
             <span class="field-label">اللغة</span>
@@ -219,12 +297,25 @@
   <div class="drawer-backdrop hidden" id="drawerBackdrop"></div>
   <aside class="drawer hidden" id="drawer"></aside>
 
+  <div class="modal-backdrop hidden" id="modal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h3 id="modalTitle"></h3>
+      <div id="modalBody"></div>
+      <div class="actions">
+        <button class="primary" id="modalOk">تأكيد</button>
+        <button class="ghost" id="modalCancel">إلغاء</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toasts" id="toasts"></div>
 
   <script src="../src/shared/i18n.js"></script>
   <script src="../src/shared/strings-en.js"></script>
   <script src="../src/shared/areas.js"></script>
   <script src="../src/shared/orders.js"></script>
+  <script src="../src/shared/lifecycle.js"></script>
+  <script src="returns.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

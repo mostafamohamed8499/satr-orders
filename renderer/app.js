@@ -59,7 +59,16 @@ const GOV_EN = new Map([
   ['البحر الأحمر', 'Red Sea'], ['الوادي الجديد', 'New Valley'], ['مطروح', 'Matrouh'], ['شمال سيناء', 'North Sinai'], ['جنوب سيناء', 'South Sinai'],
   ['القاهرة الجديدة', 'New Cairo'], ['طرابلس', 'Tripoli'],
 ].map(([ar, en]) => [A.normalizeArabic(ar), en]));
-const govName = (ar) => (I.isEn() && GOV_EN.get(A.normalizeArabic(ar))) || ar;
+/** Governorate for display: English in the English interface; Shopify's English province names in Arabic otherwise. */
+const govName = (v) => {
+  if (I.isEn()) return GOV_EN.get(A.normalizeArabic(v)) || v;
+  if (v && /^[\x00-\x7F]+$/.test(v)) {
+    const n = A.resolveProvince(v, '');
+    const hit = n && state.parsedAreas.find((a) => a.nGov === n);
+    if (hit) return hit.gov.trim();
+  }
+  return v;
+};
 
 const state = {
   orders: new Map(),
@@ -235,6 +244,7 @@ function editingIn(el) {
 
 function upsertOrders(list) {
   for (const o of list) state.orders.set(o.id, o);
+  updateAfterShip();
   renderOrders();
   if (state.openId && list.some((o) => o.id === state.openId)) {
     if (editingIn($('#drawer'))) state.drawerStale = true;
@@ -266,7 +276,7 @@ function filteredOrders() {
 }
 
 function renderTabs() {
-  const counts = { awaiting: 0, deposit: 0, shipped: 0, cancelled: 0, all: state.orders.size };
+  const counts = { awaiting: 0, deposit: 0, shipped: 0, delivered: 0, returned: 0, cancelled: 0, all: state.orders.size };
   for (const o of state.orders.values()) counts[S.orderStatus(o)]++;
   const step = (k) =>
     `<button data-f="${k}" class="step ${k}${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">
@@ -274,8 +284,8 @@ function renderTabs() {
   const side = (k, l) =>
     `<button data-f="${k}" class="side${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">${l} <span class="num">${counts[k]}</span></button>`;
   $('#statusTabs').innerHTML =
-    `<div class="steps">${step('awaiting')}<i class="link"></i>${step('deposit')}<i class="link"></i>${step('shipped')}</div>
-     <div class="sides">${side('cancelled', t(S.STATUS.cancelled))}${side('all', 'الكل')}</div>`;
+    `<div class="steps">${step('awaiting')}<i class="link"></i>${step('deposit')}<i class="link"></i>${step('shipped')}<i class="link"></i>${step('delivered')}</div>
+     <div class="sides">${side('returned', t(S.STATUS.returned))}${side('cancelled', t(S.STATUS.cancelled))}${side('all', 'الكل')}</div>`;
 }
 
 function renderOrders() {
@@ -289,7 +299,7 @@ function renderOrders() {
       const exported = o.tags.some((t) => t.toLowerCase() === 'bh-exported');
       return `<tr data-id="${esc(o.id)}" class="${state.newIds.has(o.id) ? 'new' : ''}">
         <td class="chk"><input type="checkbox" data-chk="${esc(o.id)}" ${state.selected.has(o.id) ? 'checked' : ''}></td>
-        <td><span class="ordname">${esc(o.name)}</span>${o.tags.includes('whatsapp-order') ? ' <span class="srcchip">رسايل</span>' : ''}</td>
+        <td><span class="ordname">${esc(o.name)}</span>${o.tags.includes('whatsapp-order') ? ' <span class="srcchip">رسايل</span>' : ''}${refuserChip(o)}</td>
         <td class="num muted">${esc(fmtDate(o.createdAt))}</td>
         <td class="clip" title="${esc([o.customerName, [o.city, o.province].filter(Boolean).join(' - ')].filter(Boolean).join('\n'))}"><span class="who">${esc(o.customerName) || '—'}</span><span class="where">${esc(o.city)}</span></td>
         <td class="num" dir="ltr">${esc(S.localPhone(o.phone))}</td>
@@ -340,6 +350,7 @@ function renderDrawer() {
       <button class="ghost icon close" id="dClose" aria-label="قفل"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <div class="body">
+      ${drawerRiskHtml(o)}
       <div class="card">
         <h3>العميل</h3>
         <dl class="kv">
@@ -374,6 +385,7 @@ function renderDrawer() {
         <h3>منطقة بلاك هورس ${g.saved ? '<span class="badge small">محفوظة</span>' : '<span class="badge small">تخمين</span>'}</h3>
         <div id="dArea"></div>
       </div>
+      ${drawerLifecycleHtml(o)}
       <div class="card">
         <h3>إجراءات</h3>
         <div class="btnrow">
@@ -388,6 +400,7 @@ function renderDrawer() {
       </div>
     </div>`;
 
+  wireDrawerLifecycle(d, o);
   $('#dArea', d).appendChild(
     areaCombo({
       value: g.area,
@@ -759,6 +772,8 @@ function fillSettings() {
   $('#sPayment').value = s.paymentNumber || '';
   $('#sBhNotes').value = s.bhNotes || '';
   $('#sSound').checked = !!s.sound;
+  $('#sCourier').value = s.courierName || '';
+  $('#sChaseDays').value = s.returnsChaseDays ?? 7;
   fillAppearance();
   renderRates();
   loadLoginItem();
@@ -859,6 +874,8 @@ async function saveSettings(btn) {
       paymentNumber: $('#sPayment').value,
       bhNotes: $('#sBhNotes').value,
       sound: $('#sSound').checked,
+      courierName: $('#sCourier').value,
+      returnsChaseDays: $('#sChaseDays').value,
     });
     fillSettings();
     toast('اتحفظت الإعدادات ✓', 'ok');
@@ -870,6 +887,8 @@ function showView(name) {
   $$('.sidebar nav button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
   if (name === 'export') renderExport();
+  if (name === 'returns') renderReturns();
+  if (name === 'settle') { renderSettle(); renderStatement(); }
   if (name === 'new') { loadProducts(); renderTotals(); }
   if (name === 'settings') fillSettings();
 }
@@ -994,6 +1013,8 @@ function wire() {
     }
   };
   $('#sSave').onclick = (e) => saveSettings(e.target);
+  $('#sSave2').onclick = (e) => saveSettings(e.target);
+  wireAfterShip();
   $('#sTest').onclick = (e) =>
     busy(e.target, async () => {
       const shop = await api('testConnection');

@@ -23,6 +23,8 @@ const { OrderSync } = require('./src/main/sync');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
 const O = require('./src/shared/orders');
 const { parseAreas } = require('./src/shared/areas');
+const L = require('./src/shared/lifecycle');
+const { readFirstSheet, writeWorkbook } = require('./src/main/xlsx');
 const I = require('./src/shared/i18n');
 const { t } = I;
 I.setDictionary(require('./src/shared/strings-en'), require('./src/shared/strings-en').HTML);
@@ -244,6 +246,132 @@ handle('orders:markShipped', async (id) => {
   await client.addTags(id, ['shipped']);
   return sync.refresh(id);
 });
+// ---------------- after shipping: delivered / returned / return received / settled ----------------
+/** Shopify-first, like every other write: re-read the orders, check each one may move, write, re-read. */
+async function applyLifecycle(ids, action, payload = {}) {
+  if (!Array.isArray(ids) || !ids.length) throw new Error(t('اختار أوردر واحد على الأقل'));
+  ids.forEach(requireId);
+  if (!L.ACTIONS.includes(action)) throw new Error(t('إجراء مش معروف'));
+  let plan;
+  try {
+    plan = L.planAction(action, payload);
+  } catch (e) {
+    throw new Error(t(e.message));
+  }
+  const fresh = await client.ordersByIds(ids);
+  sync.upsert(fresh);
+  const byId = new Map(fresh.map((o) => [o.id, o]));
+  const done = [];
+  const skipped = [];
+  const restockErrors = [];
+  let restockedPieces = 0;
+  for (const id of ids) {
+    const o = byId.get(id);
+    if (!o) { skipped.push({ name: id.split('/').pop(), reason: t('مش موجود') }); continue; }
+    const why = L.blockReason(o, action);
+    if (why) { skipped.push({ name: o.name, reason: t(why) }); continue; }
+    try {
+      await client.applyLifecycle(id, plan);
+      done.push(o);
+    } catch (e) {
+      skipped.push({ name: o.name, reason: e.message });
+      continue;
+    }
+    if (action === 'returnReceived' && payload.restock) {
+      try {
+        restockedPieces += (await client.restockOrder(id)).pieces;
+      } catch (e) {
+        restockErrors.push({ name: o.name, reason: e.message });
+      }
+    }
+  }
+  if (done.length) sync.upsert(await client.ordersByIds(done.map((o) => o.id)));
+  return { done: done.map((o) => o.name), skipped, restockedPieces, restockErrors };
+}
+
+handle('lifecycle:apply', (ids, action, payload) => applyLifecycle(ids, action, payload));
+
+// Older orders (outside the synced window) asked for by number, e.g. from a courier statement.
+handle('orders:byNumbers', async (numbers) => {
+  if (!Array.isArray(numbers) || !numbers.length) return [];
+  const found = await client.ordersByNumbers(numbers.slice(0, 500));
+  sync.upsert(found);
+  return found;
+});
+
+// Put returned pieces back in stock for orders already received back (retry after a failure).
+handle('lifecycle:restock', async (ids) => {
+  if (!Array.isArray(ids) || !ids.length) throw new Error(t('اختار أوردر واحد على الأقل'));
+  ids.forEach(requireId);
+  const fresh = await client.ordersByIds(ids);
+  let pieces = 0;
+  const errors = [];
+  for (const o of fresh) {
+    if (!L.stateOf(o).returnReceived) { errors.push({ name: o.name, reason: t('المرتجع لسه ما اتستلمش') }); continue; }
+    try {
+      pieces += (await client.restockOrder(o.id)).pieces;
+    } catch (e) {
+      errors.push({ name: o.name, reason: e.message });
+    }
+  }
+  sync.upsert(await client.ordersByIds(ids));
+  return { pieces, errors };
+});
+
+// Courier statement: pick the file here, parse and match in the renderer (shared lifecycle.js).
+handle('statement:open', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: t('كشف حساب شركة الشحن'),
+    properties: ['openFile'],
+    filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'csv'] }],
+  });
+  if (canceled || !filePaths || !filePaths[0]) return null;
+  const file = filePaths[0];
+  const buf = fs.readFileSync(file);
+  let table;
+  if (/\.csv$/i.test(file)) table = L.parseCsv(buf.toString('utf8'));
+  else if (/\.xlsx$/i.test(file)) table = await readFirstSheet(buf);
+  else throw new Error(t('الملف لازم يكون xlsx أو csv'));
+  return { fileName: path.basename(file), table };
+});
+
+// Settle the orders confirmed from a statement; orders only marked shipped are marked delivered first.
+handle('statement:settle', async (items, date, ref) => {
+  if (!Array.isArray(items) || !items.length) throw new Error(t('مفيش أوردرات متطابقة للتحصيل'));
+  const toDeliver = items.filter((i) => i.needsDelivered).map((i) => i.id);
+  const skipped = [];
+  if (toDeliver.length) skipped.push(...(await applyLifecycle(toDeliver, 'delivered')).skipped);
+  const res = await applyLifecycle(items.map((i) => i.id), 'settled', { date, ref });
+  return { done: res.done, skipped: [...skipped, ...res.skipped] };
+});
+
+// Excel reports of returns / settlements for a date range (rows built by lifecycle.js).
+handle('reports:export', async (kind, from, to) => {
+  const orders = sync.list();
+  const report = kind === 'settlements' ? L.settlementsReport(orders, from, to) : L.returnsReport(orders, from, to);
+  if (!report.rows.length) throw new Error(t('مفيش بيانات في الفترة دي'));
+  const title = kind === 'settlements' ? t('التحصيل') : t('المرتجعات');
+  const tr = (v) => (typeof v === 'string' ? t(v) : v);
+  const headers = report.headers.map((h) => t(h));
+  const rows = report.rows.map((r) => r.map((v, i) => (report.headers[i] === 'السبب' || report.headers[i] === 'رجع للمخزون' ? tr(v) : v)));
+  const span = [from || '…', to || '…'].join('_');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title,
+    defaultPath: path.join(app.getPath('downloads'), `${kind === 'settlements' ? 'Settlements' : 'Returns'}-${span}.xlsx`),
+    filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+  });
+  if (canceled || !filePath) return null;
+  const outPath = /\.xlsx$/i.test(filePath) ? filePath : filePath + '.xlsx';
+  try {
+    fs.writeFileSync(outPath, await writeWorkbook([{ name: title, headers, rows, rtl: !I.isEn() }]));
+  } catch (e) {
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.'));
+    throw e;
+  }
+  shell.showItemInFolder(outPath);
+  return { file: outPath, count: rows.length };
+});
+
 handle('orders:setArea', async (id, area) => {
   requireId(id);
   if (!AREA_SET.has(area)) throw new Error(t('المنطقة لازم تكون من قائمة بلاك هورس بالظبط'));
