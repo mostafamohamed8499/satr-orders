@@ -5,6 +5,7 @@
  */
 'use strict';
 const JSZip = require('jszip');
+const { t } = require('../shared/i18n');
 
 const COLS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 // Cell styles used by the template's empty data row (row 2).
@@ -37,7 +38,7 @@ function cell(col, rowNum, value) {
  * Column order: كود التاجر | اسم الراسل | اسم المستلم | موبايل المستلم | ملاحظات | المنطقة | العنوان | محتوى الشحنة | الكمية | قيمة الشحنة
  */
 async function buildBlackHorseWorkbook(templateBuffer, rows) {
-  if (!rows.length) throw new Error('مفيش أوردرات للتصدير');
+  if (!rows.length) throw new Error(t('مفيش أوردرات للتصدير'));
   const zip = await JSZip.loadAsync(templateBuffer);
   const lastRow = rows.length + 1;
 
@@ -55,7 +56,7 @@ async function buildBlackHorseWorkbook(templateBuffer, rows) {
 
   // Keep the header row (row 1) exactly as in the template, replace everything after it.
   const header = sheet.match(/<row r="1"[\s\S]*?<\/row>/);
-  if (!header) throw new Error('القالب مش مظبوط: صف العناوين مش موجود');
+  if (!header) throw new Error(t('القالب مش مظبوط: صف العناوين مش موجود'));
   sheet = sheet.replace(/<sheetData>[\s\S]*<\/sheetData>/, `<sheetData>${header[0]}${rowXml}</sheetData>`);
   sheet = sheet.replace(/<dimension ref="[^"]*"\/>/, `<dimension ref="A1:J${lastRow}"/>`);
   // Data validation (area dropdown from AreasView) on every data row.

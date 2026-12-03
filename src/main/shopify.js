@@ -1,5 +1,6 @@
 /* Shopify Admin GraphQL client: client-credentials token (auto refresh) or shpat_ token fallback. */
 'use strict';
+const { t } = require('../shared/i18n');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -74,18 +75,18 @@ class ShopifyClient {
     let d = String(this.getSettings().storeDomain || '').trim().toLowerCase();
     d = d.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
     if (d && !d.includes('.')) d += '.myshopify.com';
-    if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(d)) throw new Error('دومين المتجر لازم يكون xxxx.myshopify.com');
+    if (!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(d)) throw new Error(t('دومين المتجر لازم يكون xxxx.myshopify.com'));
     return d;
   }
 
   async accessToken() {
     const s = this.getSettings();
     if (s.authMode === 'token') {
-      if (!s.adminToken) throw new Error('مفيش Admin API token في الإعدادات');
+      if (!s.adminToken) throw new Error(t('مفيش Admin API token في الإعدادات'));
       return s.adminToken;
     }
     if (this.token && Date.now() < this.tokenExpiresAt - 5 * 60 * 1000) return this.token;
-    if (!s.clientId || !s.clientSecret) throw new Error('محتاج Client ID و Client Secret في الإعدادات');
+    if (!s.clientId || !s.clientSecret) throw new Error(t('محتاج Client ID و Client Secret في الإعدادات'));
     const res = await fetch(`https://${this.domain()}/admin/oauth/access_token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
@@ -96,7 +97,7 @@ class ShopifyClient {
     try { json = JSON.parse(text); } catch { json = null; }
     if (!res.ok || !json?.access_token) {
       const msg = json?.error_description || json?.error || text.slice(0, 200);
-      throw new Error(`فشل الحصول على توكن من Shopify (${res.status}): ${msg}`);
+      throw new Error(t('فشل الحصول على توكن من Shopify ({status}): {msg}', { status: res.status, msg }));
     }
     this.token = json.access_token;
     this.tokenExpiresAt = Date.now() + (Number(json.expires_in) || 86399) * 1000;
@@ -121,7 +122,7 @@ class ShopifyClient {
     }
     const text = await res.text();
     let json;
-    try { json = JSON.parse(text); } catch { throw new Error(`رد غير متوقع من Shopify (${res.status}): ${text.slice(0, 200)}`); }
+    try { json = JSON.parse(text); } catch { throw new Error(t('رد غير متوقع من Shopify ({status}): {text}', { status: res.status, text: text.slice(0, 200) })); }
     if (json.errors?.length) {
       if (json.errors.some((e) => e.extensions?.code === 'THROTTLED') && attempt < 5) {
         await sleep(1500 * (attempt + 1));
@@ -177,7 +178,7 @@ class ShopifyClient {
 
   async order(id) {
     const [o] = await this.ordersByIds([id]);
-    if (!o) throw new Error('الأوردر مش موجود في Shopify');
+    if (!o) throw new Error(t('الأوردر مش موجود في Shopify'));
     return o;
   }
 
@@ -187,7 +188,7 @@ class ShopifyClient {
       `mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { node { id } userErrors { field message } } }`,
       { id, tags }
     );
-    ShopifyClient.userErrors(d.tagsAdd, 'إضافة التاج');
+    ShopifyClient.userErrors(d.tagsAdd, t('إضافة التاج'));
     return d.tagsAdd.node;
   }
 
@@ -196,7 +197,7 @@ class ShopifyClient {
       `mutation($m: [MetafieldsSetInput!]!) { metafieldsSet(metafields: $m) { metafields { id } userErrors { field message code } } }`,
       { m: [{ ownerId: orderId, namespace: 'satr', key: 'bh_area', type: 'single_line_text_field', value: area }] }
     );
-    ShopifyClient.userErrors(d.metafieldsSet, 'حفظ المنطقة');
+    ShopifyClient.userErrors(d.metafieldsSet, t('حفظ المنطقة'));
   }
 
   async products() {
@@ -240,9 +241,9 @@ class ShopifyClient {
 
   async fulfillmentTermsTemplate() {
     const d = await this.graphql(`{ paymentTermsTemplates { id name paymentTermsType dueInDays } }`);
-    const t = (d.paymentTermsTemplates || []).find((x) => x.paymentTermsType === 'FULFILLMENT');
-    if (!t) throw new Error('مش لاقي قالب شروط الدفع "Due on fulfillment" (FULFILLMENT) في المتجر');
-    return t;
+    const tpl = (d.paymentTermsTemplates || []).find((x) => x.paymentTermsType === 'FULFILLMENT');
+    if (!tpl) throw new Error(t('مش لاقي قالب شروط الدفع "Due on fulfillment" (FULFILLMENT) في المتجر'));
+    return tpl;
   }
 
   /**
@@ -260,11 +261,11 @@ class ShopifyClient {
       }`,
       { input: { ...input, paymentTerms: { paymentTermsTemplateId: template.id } } }
     );
-    ShopifyClient.userErrors(created.draftOrderCreate, 'إنشاء الدرافت');
+    ShopifyClient.userErrors(created.draftOrderCreate, t('إنشاء الدرافت'));
     const draft = created.draftOrderCreate.draftOrder;
     if (!draft?.paymentTerms || draft.paymentTerms.paymentTermsType !== 'FULFILLMENT') {
       throw new Error(
-        `اتعمل درافت ${draft?.name || ''} لكن شروط الدفع (Due on fulfillment) ما اتحطتش — وقفت ومكملتش الأوردر عشان ميتسجلش مدفوع. راجع صلاحية write_payment_terms.`
+        t('اتعمل درافت {name} لكن شروط الدفع (Due on fulfillment) ما اتحطتش — وقفت ومكملتش الأوردر عشان ميتسجلش مدفوع. راجع صلاحية write_payment_terms.', { name: draft?.name || '' })
       );
     }
     const done = await this.graphql(
@@ -276,9 +277,9 @@ class ShopifyClient {
       }`,
       { id: draft.id }
     );
-    ShopifyClient.userErrors(done.draftOrderComplete, `إكمال الدرافت ${draft.name}`);
+    ShopifyClient.userErrors(done.draftOrderComplete, t('إكمال الدرافت {name}', { name: draft.name }));
     const order = done.draftOrderComplete.draftOrder?.order;
-    if (!order) throw new Error(`الدرافت ${draft.name} ما اتحولش لأوردر`);
+    if (!order) throw new Error(t('الدرافت {name} ما اتحولش لأوردر', { name: draft.name }));
     return { draftName: draft.name, orderId: order.id, orderName: order.name, financialStatus: order.displayFinancialStatus };
   }
 }

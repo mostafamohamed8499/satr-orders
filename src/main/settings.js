@@ -6,8 +6,10 @@ const { app, safeStorage } = require('electron');
 
 const SECRET_KEYS = ['clientSecret', 'adminToken'];
 const THEMES = ['system', 'light', 'dark'];
+const LANGUAGES = ['ar', 'en'];
 const BLACK_HORSE_RATES = require('../shared/blackhorse-rates');
 const { toLatinDigits } = require('../shared/orders');
+const { t } = require('../shared/i18n');
 
 const DEFAULTS = {
   storeDomain: '0bhtzh-gk.myshopify.com',
@@ -24,6 +26,7 @@ const DEFAULTS = {
   defaultShipping: 70,
   sound: true,
   theme: 'system', // 'system' | 'light' | 'dark'
+  language: 'ar', // interface language: 'ar' | 'en'
   brandColor: '#6e4b3b', // accent color of the app (buttons, highlights)
   // Black Horse shipping price per governorate (key = governorate as written in AreasView).
   // Editable in Settings; a governorate with no price falls back to defaultShipping.
@@ -50,7 +53,7 @@ let cache = null;
 
 function encrypt(value) {
   if (!value) return '';
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('التشفير (safeStorage) مش متاح على الجهاز ده');
+  if (!safeStorage.isEncryptionAvailable()) throw new Error(t('التشفير (safeStorage) مش متاح على الجهاز ده'));
   return 'enc:' + safeStorage.encryptString(value).toString('base64');
 }
 
@@ -91,6 +94,7 @@ function save(partial) {
     if (k === 'shippingRates') { next[k] = cleanRates(v); next.shippingRatesEdited = true; continue; }
     if (k === 'shippingRatesEdited') continue;
     if (k === 'theme') { if (THEMES.includes(v)) next.theme = v; continue; }
+    if (k === 'language') { if (LANGUAGES.includes(v)) next.language = v; continue; }
     if (k === 'brandColor') { if (/^#[0-9a-f]{6}$/i.test(String(v))) next.brandColor = String(v).toLowerCase(); continue; }
     next[k] = typeof DEFAULTS[k] === 'number' ? Number(toLatinDigits(v)) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : toLatinDigits(String(v).trim());
   }

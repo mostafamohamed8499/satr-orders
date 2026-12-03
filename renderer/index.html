@@ -17,6 +17,7 @@
       <button data-view="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>تصدير بلاك هورس</span></button>
       <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>الإعدادات</span></button>
     </nav>
+    <button type="button" class="langswitch" id="langToggle" data-no-i18n lang="en">English</button>
     <div class="sync" id="sync"><span class="dot"></span><span id="syncText">جاري الاتصال…</span></div>
   </aside>
 
@@ -176,6 +177,13 @@
         <div class="card">
           <h3>الشكل</h3>
           <div class="field">
+            <span class="field-label">اللغة</span>
+            <div class="seg" id="sLang" role="radiogroup" aria-label="اللغة" data-no-i18n>
+              <button type="button" data-lang-opt="ar" role="radio" lang="ar">العربية</button>
+              <button type="button" data-lang-opt="en" role="radio" lang="en">English</button>
+            </div>
+          </div>
+          <div class="field">
             <span class="field-label">الوضع</span>
             <div class="seg" id="sTheme" role="radiogroup" aria-label="الوضع">
               <button type="button" data-theme-opt="light" role="radio">فاتح</button>
@@ -213,6 +221,8 @@
 
   <div class="toasts" id="toasts"></div>
 
+  <script src="../src/shared/i18n.js"></script>
+  <script src="../src/shared/strings-en.js"></script>
   <script src="../src/shared/areas.js"></script>
   <script src="../src/shared/orders.js"></script>
   <script src="app.js"></script>

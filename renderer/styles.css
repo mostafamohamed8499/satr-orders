@@ -170,7 +170,7 @@ label.inline input { width: 17px; }
 .sidebar nav button.active svg { color: var(--rose-strong); }
 
 .sync {
-  margin-top: auto; display: flex; gap: 10px; align-items: flex-start;
+  margin-top: 0; display: flex; gap: 10px; align-items: flex-start;
   padding: 12px 14px; border-radius: var(--r); background: var(--surface-2);
   font-size: 13px; color: var(--ink-2); line-height: 1.5;
 }
@@ -336,18 +336,20 @@ table.lines button { min-height: 30px; padding: 0 10px; }
 .totals .warnline { color: var(--awaiting); }
 .totals .codline { display: block; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--ink); font-weight: 600; }
 .totals .subnote { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.6; }
-.totals b { float: left; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.totals b { float: inline-end; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* ───── drawer (slides in from the left in RTL) ───── */
 .drawer-backdrop { position: fixed; inset: 0; z-index: 20; background: rgba(var(--shadow-rgb), .26); transition: opacity .22s ease; }
 .drawer-backdrop.hidden { display: block !important; opacity: 0; pointer-events: none; }
 .drawer {
-  position: fixed; top: 0; bottom: 0; left: 0; z-index: 21; width: 560px; max-width: 92vw;
+  position: fixed; top: 0; bottom: 0; inset-inline-end: 0; z-index: 21; width: 560px; max-width: 92vw;
   display: flex; flex-direction: column; background: var(--canvas);
   box-shadow: 12px 0 40px rgba(var(--shadow-rgb), .16);
   transition: transform .28s var(--ease), visibility .28s;
 }
 .drawer.hidden { display: flex !important; transform: translateX(-104%); visibility: hidden; }
+:root[dir="ltr"] .drawer.hidden { transform: translateX(104%); }
+:root[dir="ltr"] .drawer { box-shadow: -12px 0 40px rgba(var(--shadow-rgb), .16); }
 .drawer header { padding: 20px 22px; background: var(--surface); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
 .drawer header h2 { margin: 0; font-size: 26px; font-weight: 700; }
 .drawer header .close { margin-inline-start: auto; }
@@ -390,7 +392,7 @@ table.lines button { min-height: 30px; padding: 0 10px; }
 .fieldnote.warn { color: var(--awaiting); }
 
 /* ───── toasts ───── */
-.toasts { position: fixed; bottom: 22px; left: 22px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
+.toasts { position: fixed; bottom: 22px; inset-inline-end: 22px; z-index: 100; display: flex; flex-direction: column; gap: 10px; }
 .toast {
   max-width: 440px; padding: 12px 18px; border-radius: var(--r);
   background: var(--ink); color: var(--on-ink); box-shadow: 0 10px 30px rgba(var(--shadow-rgb), .22);
@@ -429,3 +431,11 @@ table.lines button { min-height: 30px; padding: 0 10px; }
 .swatches [aria-checked="true"] { box-shadow: 0 0 0 2px var(--ink); }
 .swatches .custom { margin: 0; overflow: hidden; background: conic-gradient(#d65a5a, #d6b65a, #6fbf73, #5aa3d6, #9a6fd6, #d65aa8, #d65a5a); }
 .swatches .custom input { position: absolute; inset: -8px; width: 50px; height: 50px; opacity: 0; cursor: pointer; }
+
+/* Language */
+.ltr-val { text-align: start; }
+:root[dir="rtl"] .ltr-val { text-align: right; }
+.langswitch { align-self: stretch; margin: auto 0 10px; min-height: 34px; border-color: var(--line); background: transparent; color: var(--ink-2); font-size: 13.5px; font-weight: 500; }
+.langswitch:hover { background: var(--rose-tint); color: var(--ink); }
+/* In the English layout, text fields still show Arabic right-to-left (fields added later included). */
+:root[dir="ltr"] input:not([type]), :root[dir="ltr"] input[type="text"], :root[dir="ltr"] input[type="search"], :root[dir="ltr"] textarea { unicode-bidi: plaintext; text-align: start; }

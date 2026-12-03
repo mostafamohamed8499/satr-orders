@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('satr', {
   printLabels: call('labels:print'),
   exportBlackHorse: call('bh:export'),
 
+  reloadWindow: call('app:reload'),
   getLoginItem: call('app:getLoginItem'),
   setLoginItem: call('app:setLoginItem'),
 

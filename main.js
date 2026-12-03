@@ -23,6 +23,9 @@ const { OrderSync } = require('./src/main/sync');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
 const O = require('./src/shared/orders');
 const { parseAreas } = require('./src/shared/areas');
+const I = require('./src/shared/i18n');
+const { t } = I;
+I.setDictionary(require('./src/shared/strings-en'), require('./src/shared/strings-en').HTML);
 
 const ASSETS = path.join(__dirname, 'assets');
 const AREAS = JSON.parse(fs.readFileSync(path.join(ASSETS, 'areas.json'), 'utf8'));
@@ -45,8 +48,8 @@ function send(channel, payload) {
 
 // Light / dark / follow the system, from Settings. Also makes native menus and dialogs match.
 function applyTheme() {
-  const t = settings.load().theme;
-  nativeTheme.themeSource = settings.THEMES.includes(t) ? t : 'system';
+  const theme = settings.load().theme;
+  nativeTheme.themeSource = settings.THEMES.includes(theme) ? theme : 'system';
   if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground());
 }
 const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171311' : '#f7f0ec');
@@ -110,10 +113,10 @@ function trayImage() {
 }
 
 function syncLabel() {
-  if (!settings.isConfigured()) return 'مش متصل — كمّل الإعدادات';
-  if (!lastStatus) return 'جاري المزامنة…';
-  const t = new Date(lastStatus.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  return lastStatus.ok ? `آخر مزامنة ${t} · ${lastStatus.count} أوردر` : `خطأ في المزامنة (${t})`;
+  if (!settings.isConfigured()) return t('مش متصل — كمّل الإعدادات');
+  if (!lastStatus) return t('جاري المزامنة…');
+  const time = new Date(lastStatus.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return lastStatus.ok ? t('آخر مزامنة {time} · {count} أوردر', { time, count: lastStatus.count }) : t('خطأ في المزامنة ({time})', { time });
 }
 
 function updateTrayMenu() {
@@ -123,16 +126,16 @@ function updateTrayMenu() {
     Menu.buildFromTemplate([
       { label: syncLabel(), enabled: false },
       { type: 'separator' },
-      { label: 'فتح البرنامج', click: showWindow },
+      { label: t('فتح البرنامج'), click: showWindow },
       {
-        label: 'مزامنة الآن',
+        label: t('مزامنة الآن'),
         enabled: settings.isConfigured(),
         click: async () => {
           if (sync) await sync.pollOnce();
         },
       },
       { type: 'separator' },
-      { label: 'خروج من Satr Orders', click: quitApp },
+      { label: t('خروج من {app}', { app: 'Satr Orders' }), click: quitApp },
     ])
   );
 }
@@ -148,7 +151,7 @@ function createTray() {
 function notifyNewOrder(o) {
   if (!Notification.isSupported()) return;
   const n = new Notification({
-    title: `أوردر جديد ${o.name}`,
+    title: t('أوردر جديد {name}', { name: o.name }),
     body: `${o.customerName || ''} — ${O.money(o.total)}${o.city ? ' — ' + o.city : ''}`,
     silent: false,
     icon: IS_MAC ? undefined : ICON_PNG,
@@ -201,7 +204,7 @@ function handle(channel, fn) {
 }
 
 const requireId = (id) => {
-  if (typeof id !== 'string' || !id.startsWith('gid://shopify/Order/')) throw new Error('رقم أوردر غير صالح');
+  if (typeof id !== 'string' || !id.startsWith('gid://shopify/Order/')) throw new Error(t('رقم أوردر غير صالح'));
   return id;
 };
 
@@ -212,6 +215,7 @@ handle('settings:save', async (partial) => {
   const domainChanged = partial.storeDomain && partial.storeDomain !== before.storeDomain;
   settings.save(partial);
   if ('theme' in partial) applyTheme();
+  if ('language' in partial) { I.setLang(settings.load().language); updateTrayMenu(); }
   if (domainChanged && sync) sync.reset();
   startSync();
   return settings.publicView();
@@ -230,7 +234,7 @@ handle('areas:list', () => AREAS);
 handle('orders:markDeposit', async (id, amount) => {
   requireId(id);
   const n = Number(O.toLatinDigits(amount));
-  if (!Number.isFinite(n) || n <= 0) throw new Error('مبلغ العربون غير صالح');
+  if (!Number.isFinite(n) || n <= 0) throw new Error(t('مبلغ العربون غير صالح'));
   const clean = Number.isInteger(n) ? String(n) : n.toFixed(2);
   await client.addTags(id, [`deposit-${clean}`]);
   return sync.refresh(id);
@@ -242,7 +246,7 @@ handle('orders:markShipped', async (id) => {
 });
 handle('orders:setArea', async (id, area) => {
   requireId(id);
-  if (!AREA_SET.has(area)) throw new Error('المنطقة لازم تكون من قائمة بلاك هورس بالظبط');
+  if (!AREA_SET.has(area)) throw new Error(t('المنطقة لازم تكون من قائمة بلاك هورس بالظبط'));
   await client.setBhArea(id, area);
   return sync.refresh(id);
 });
@@ -252,7 +256,7 @@ handle('whatsapp:open', async (id) => {
   requireId(id);
   const o = sync.orders.get(id) || (await sync.refresh(id));
   const phone = O.intlPhone(o.phone);
-  if (!/^\d{10,15}$/.test(phone)) throw new Error('رقم موبايل العميل مش صالح');
+  if (!/^\d{10,15}$/.test(phone)) throw new Error(t('رقم موبايل العميل مش صالح'));
   const s = settings.load();
   const text = O.whatsappMessage(o, s);
   // Always copy the message too, so it can be pasted if WhatsApp opens without it.
@@ -279,7 +283,7 @@ function logoDataUrl() {
   return logoCache;
 }
 handle('labels:print', async (ids) => {
-  if (!Array.isArray(ids) || !ids.length) throw new Error('اختار أوردر واحد على الأقل');
+  if (!Array.isArray(ids) || !ids.length) throw new Error(t('اختار أوردر واحد على الأقل'));
   ids.forEach(requireId);
   const fresh = await client.ordersByIds(ids);
   sync.upsert(fresh);
@@ -303,7 +307,7 @@ handle('labels:print', async (ids) => {
 
 // ---------------- Black Horse export ----------------
 handle('bh:export', async (rows) => {
-  if (!Array.isArray(rows) || !rows.length) throw new Error('اختار أوردرات للتصدير');
+  if (!Array.isArray(rows) || !rows.length) throw new Error(t('اختار أوردرات للتصدير'));
   rows.forEach((r) => requireId(r.id));
 
   // 1) Re-query Shopify right now and drop anything already exported (maybe from another device).
@@ -314,21 +318,21 @@ handle('bh:export', async (rows) => {
   const skipped = [];
   let ready = rows.filter((r) => {
     const o = byId.get(r.id);
-    if (!o) { skipped.push(`${r.name} (مش موجود)`); return false; }
-    if (o.tags.some((t) => t.toLowerCase() === 'bh-exported')) { skipped.push(`${o.name} (اتصدّر قبل كده)`); return false; }
-    if (o.cancelledAt) { skipped.push(`${o.name} (ملغي)`); return false; }
+    if (!o) { skipped.push(t('{name} (مش موجود)', { name: r.name })); return false; }
+    if (o.tags.some((t) => t.toLowerCase() === 'bh-exported')) { skipped.push(t('{name} (اتصدّر قبل كده)', { name: o.name })); return false; }
+    if (o.cancelledAt) { skipped.push(t('{name} (ملغي)', { name: o.name })); return false; }
     return true;
   });
   if (!ready.length) return { file: null, exported: [], skipped };
 
   // Block the export if any remaining row is missing an area / phone, and say which ones.
   const problems = O.exportProblems(ready, byId, AREA_SET);
-  if (problems.length) throw new Error('صلّح الأوردرات دي الأول:\n' + problems.map((p) => `${p.name}: ${p.issues.join('، ')}`).join('\n'));
+  if (problems.length) throw new Error(t('صلّح الأوردرات دي الأول:') + '\n' + problems.map((p) => `${p.name}: ${p.issues.map((x) => t(x)).join(I.isEn() ? ', ' : '، ')}`).join('\n'));
 
   // 2) Ask where to save before touching Shopify, so "cancel" changes nothing.
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    title: 'حفظ شيت بلاك هورس',
+    title: t('حفظ شيت بلاك هورس'),
     defaultPath: path.join(app.getPath('downloads'), `BlackHorse-${stamp}.xlsx`),
     filters: [{ name: 'Excel', extensions: ['xlsx'] }],
   });
@@ -359,7 +363,7 @@ handle('bh:export', async (rows) => {
     } catch (e) {
       // Windows: EBUSY/EPERM when a file with that name is open in Excel.
       if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) {
-        throw new Error('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.');
+        throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.'));
       }
       throw e;
     }
@@ -403,18 +407,18 @@ handle('products:list', () => client.products());
 handle('orders:createMessageOrder', async (form) => {
   const qty = (v) => Math.floor(Number(O.toLatinDigits(v)));
   const lines = (form.lines || []).filter((l) => l.variantId && qty(l.quantity) > 0);
-  if (!lines.length) throw new Error('ضيف منتج واحد على الأقل');
+  if (!lines.length) throw new Error(t('ضيف منتج واحد على الأقل'));
   for (const k of ['name', 'phone', 'address', 'city', 'provinceCode']) {
-    if (!String(form[k] || '').trim()) throw new Error('كمّل بيانات العميل (الاسم، الموبايل، العنوان، المدينة، المحافظة)');
+    if (!String(form[k] || '').trim()) throw new Error(t('كمّل بيانات العميل (الاسم، الموبايل، العنوان، المدينة، المحافظة)'));
   }
   const phoneLocal = O.localPhone(form.phone);
-  if (!/^01\d{9}$/.test(phoneLocal)) throw new Error('رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 01');
+  if (!/^01\d{9}$/.test(phoneLocal)) throw new Error(t('رقم الموبايل لازم يكون 11 رقم ويبدأ بـ 01'));
   const depositRaw = O.toLatinDigits(form.deposit).trim();
   const deposit = depositRaw === '' ? 0 : Number(depositRaw);
-  if (!Number.isFinite(deposit) || deposit < 0) throw new Error('مبلغ العربون المدفوع غلط');
+  if (!Number.isFinite(deposit) || deposit < 0) throw new Error(t('مبلغ العربون المدفوع غلط'));
   const shippingRaw = O.toLatinDigits(form.shipping).trim();
   const shipping = shippingRaw === '' ? 0 : Number(shippingRaw);
-  if (!Number.isFinite(shipping) || shipping < 0) throw new Error('سعر الشحن غلط');
+  if (!Number.isFinite(shipping) || shipping < 0) throw new Error(t('سعر الشحن غلط'));
   const [firstName, ...rest] = String(form.name).trim().split(/\s+/);
   const address = {
     firstName,
@@ -441,6 +445,12 @@ handle('orders:createMessageOrder', async (form) => {
   return { ...result, order: o };
 });
 
+// Language switch: reload the window (navigation from the page itself is blocked on purpose).
+handle('app:reload', () => {
+  setImmediate(() => { if (win && !win.isDestroyed()) win.webContents.reload(); });
+  return true;
+});
+
 // ---------------- open at login ----------------
 // Windows: launched with --hidden at login so it starts straight into the tray.
 const LOGIN_ARGS = ['--hidden'];
@@ -451,7 +461,7 @@ handle('app:getLoginItem', () => ({
   openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin,
 }));
 handle('app:setLoginItem', (enabled) => {
-  if (!app.isPackaged) throw new Error('الخيار ده بيشتغل من النسخة المتسطّبة بس، مش من npm start');
+  if (!app.isPackaged) throw new Error(t('الخيار ده بيشتغل من النسخة المتسطّبة بس، مش من npm start'));
   app.setLoginItemSettings({ openAtLogin: !!enabled, ...(IS_WIN ? { args: LOGIN_ARGS } : {}) });
   return { supported: true, openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin };
 });
@@ -473,6 +483,7 @@ app.on('activate', () => { if (win) showWindow(); }); // macOS: Dock icon clicke
 app.whenReady().then(() => {
   const hidden = startedHidden();
   if (hidden && IS_MAC && app.dock) app.dock.hide();
+  I.setLang(settings.load().language);
   applyTheme();
   nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground()); });
   createWindow({ show: !hidden });

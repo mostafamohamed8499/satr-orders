@@ -20,9 +20,10 @@
   const ok = (data) => Promise.resolve({ ok: true, data });
   const q = new URLSearchParams(location.search);
   const settings = { depositPerPiece: 200, senderName: 'ستر', authMode: 'client', clientId: 'x', clientSecretSet: true, sound: true, bhNotes: 'المعاينة قبل الدفع - استبدال فقط', defaultShipping: 70, storeDomain: '0bhtzh-gk.myshopify.com', apiVersion: '2026-10',
-    theme: q.get('theme') || 'light', brandColor: q.get('brand') || '#6e4b3b' };
+    language: q.get('lang') || 'ar', theme: q.get('theme') || 'light', brandColor: q.get('brand') || '#6e4b3b' };
   const noop = () => () => {};
   window.satr = {
+    reloadWindow: () => { location.reload(); return ok(true); },
     getSettings: () => ok(settings),
     saveSettings: (p) => { Object.assign(settings, p); return ok(settings); },
     listAreas: () => ok(window.__AREAS__),

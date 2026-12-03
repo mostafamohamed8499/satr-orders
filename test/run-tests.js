@@ -569,6 +569,38 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual(ops, ['create', 'complete', 'create']);
   });
 
+  console.log('\nLanguage');
+  const I = require('../src/shared/i18n');
+  const EN = require('../src/shared/strings-en');
+  I.setDictionary(EN, EN.HTML);
+  await test('every t() string has an English entry, with the same {placeholders}', () => {
+    const keys = new Set();
+    for (const f of ['main.js', 'renderer/app.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js']) {
+      const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+      for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
+    }
+    const norm = new Set(Object.keys(EN).map(I.norm));
+    assert.deepStrictEqual([...keys].filter((k) => /[؀-ۿ]/.test(k) && !norm.has(I.norm(k))), []);
+    const ph = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',');
+    assert.deepStrictEqual(Object.entries(EN).filter(([k, v]) => typeof v === 'string' && ph(k) !== ph(v)).map(([k]) => k), []);
+  });
+  await test('errors follow the language; WhatsApp message and label stay Arabic', async () => {
+    I.setLang('en');
+    assert.strictEqual(I.t('{name} (اتصدّر قبل كده)', { name: '#1' }), '#1 (already exported)');
+    const c = new ShopifyClient(() => ({ ...cfg, clientId: '', clientSecret: '' }));
+    await assert.rejects(() => c.shopInfo(), /Client ID and Client Secret are needed/);
+    const o2 = { name: '#1', customerName: 'منى', items: [], tags: [], total: 100, phone: '01001234567' };
+    assert.ok(O.whatsappMessage(o2, {}).startsWith('أهلاً'));
+    assert.ok(O.labelsDocument([o2], {}, 'x').includes('بوليصة شحن'));
+    I.setLang('ar');
+    await assert.rejects(() => c.shopInfo(), /محتاج Client ID/);
+  });
+  await test('message order: a store without "Due on fulfillment" gets a clear error', async () => {
+    mockFetch((url) => (url.endsWith('access_token') ? [200, { access_token: 't', expires_in: 86399 }] : [200, { data: { paymentTermsTemplates: [{ id: 'T1', paymentTermsType: 'NET' }] } }]));
+    const c = new ShopifyClient(() => cfg);
+    await assert.rejects(() => c.createMessageOrder({ lineItems: [] }), /Due on fulfillment/);
+  });
+
   await test('tags are only added (tagsAdd), never removed', () => {
     const src = fs.readFileSync(path.join(ROOT, 'src/main/shopify.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
     assert.ok(src.includes('tagsAdd('));
