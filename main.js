@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, Notification, dialog, shell, Tray, Menu, nativeImage, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, dialog, shell, Tray, Menu, nativeImage, clipboard, nativeTheme } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
@@ -43,6 +43,14 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+// Light / dark / follow the system, from Settings. Also makes native menus and dialogs match.
+function applyTheme() {
+  const t = settings.load().theme;
+  nativeTheme.themeSource = settings.THEMES.includes(t) ? t : 'system';
+  if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground());
+}
+const windowBackground = () => (nativeTheme.shouldUseDarkColors ? '#171311' : '#f7f0ec');
+
 function createWindow({ show = true } = {}) {
   win = new BrowserWindow({
     width: 1360,
@@ -53,7 +61,7 @@ function createWindow({ show = true } = {}) {
     show,
     autoHideMenuBar: !IS_MAC, // Windows: hide the default English File/Edit/View bar
     icon: IS_MAC ? undefined : path.join(ASSETS, IS_WIN ? 'icon.ico' : 'icon.png'),
-    backgroundColor: '#f7f0ec',
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -203,6 +211,7 @@ handle('settings:save', async (partial) => {
   const before = settings.load();
   const domainChanged = partial.storeDomain && partial.storeDomain !== before.storeDomain;
   settings.save(partial);
+  if ('theme' in partial) applyTheme();
   if (domainChanged && sync) sync.reset();
   startSync();
   return settings.publicView();
@@ -464,6 +473,8 @@ app.on('activate', () => { if (win) showWindow(); }); // macOS: Dock icon clicke
 app.whenReady().then(() => {
   const hidden = startedHidden();
   if (hidden && IS_MAC && app.dock) app.dock.hide();
+  applyTheme();
+  nativeTheme.on('updated', () => { if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground()); });
   createWindow({ show: !hidden });
   if (IS_WIN) {
     // Windows logs off / shuts down: let the window really close.

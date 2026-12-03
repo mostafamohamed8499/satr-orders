@@ -658,6 +658,44 @@ async function createOrder(btn) {
   });
 }
 
+// ---------------- appearance ----------------
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const s = state.settings || {};
+  const mode = s.theme === 'dark' || s.theme === 'light' ? s.theme : darkQuery.matches ? 'dark' : 'light';
+  document.documentElement.dataset.theme = mode;
+  if (/^#[0-9a-f]{6}$/i.test(s.brandColor || '')) document.documentElement.style.setProperty('--brand', s.brandColor);
+  else document.documentElement.style.removeProperty('--brand');
+  try { localStorage.setItem('theme', JSON.stringify({ theme: s.theme, brandColor: s.brandColor })); } catch {}
+}
+darkQuery.addEventListener('change', applyTheme);
+
+function fillAppearance() {
+  const s = state.settings;
+  $$('#sTheme [data-theme-opt]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.themeOpt === (s.theme || 'system'))));
+  const color = (s.brandColor || '').toLowerCase();
+  let preset = false;
+  $$('#sBrand [data-color]').forEach((b) => {
+    const on = b.dataset.color === color;
+    preset = preset || on;
+    b.setAttribute('aria-checked', String(on));
+  });
+  $('#sBrand .custom').setAttribute('aria-checked', String(!preset));
+  $('#sBrandCustom').value = color || '#6e4b3b';
+}
+
+// Appearance changes apply and save at once (no Save button needed).
+async function saveAppearance(partial) {
+  state.settings = { ...state.settings, ...partial };
+  applyTheme();
+  fillAppearance();
+  try {
+    state.settings = await api('saveSettings', partial);
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
 // ---------------- settings ----------------
 function fillSettings() {
   const s = state.settings;
@@ -676,6 +714,7 @@ function fillSettings() {
   $('#sPayment').value = s.paymentNumber || '';
   $('#sBhNotes').value = s.bhNotes || '';
   $('#sSound').checked = !!s.sound;
+  fillAppearance();
   renderRates();
   loadLoginItem();
   toggleAuthFields();
@@ -915,6 +954,16 @@ function wire() {
       const shop = await api('testConnection');
       toast(`متصل بـ ${shop.name} (${shop.myshopifyDomain}) — العملة ${shop.currencyCode} ✓`, 'ok');
     });
+  $('#sTheme').onclick = (e) => {
+    const b = e.target.closest('[data-theme-opt]');
+    if (b) saveAppearance({ theme: b.dataset.themeOpt });
+  };
+  $('#sBrand').onclick = (e) => {
+    const b = e.target.closest('[data-color]');
+    if (b) saveAppearance({ brandColor: b.dataset.color });
+  };
+  $('#sBrandCustom').oninput = (e) => { state.settings.brandColor = e.target.value; applyTheme(); };
+  $('#sBrandCustom').onchange = (e) => saveAppearance({ brandColor: e.target.value });
   $('#sSoundTest').onclick = () => { const s = state.settings.sound; state.settings.sound = true; chime(); state.settings.sound = s; };
 
   window.satr.onOrdersUpdated((orders) => upsertOrders(orders));
@@ -938,6 +987,7 @@ async function init() {
   wire();
   try {
     state.settings = await api('getSettings');
+    applyTheme();
     state.parsedAreas = A.parseAreas(await api('listAreas'));
     upsertOrders(await api('listOrders'));
   } catch (e) {

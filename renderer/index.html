@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://cdn.shopify.com data:; connect-src 'none'" />
   <title>Satr Orders — ستر</title>
+  <script src="theme-boot.js"></script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -171,6 +172,30 @@
             <button id="sZoneAdd">إضافة منطقة</button>
           </div>
           <div class="actions"><button id="sRatesSave" class="primary">حفظ الأسعار</button></div>
+        </div>
+        <div class="card">
+          <h3>الشكل</h3>
+          <div class="field">
+            <span class="field-label">الوضع</span>
+            <div class="seg" id="sTheme" role="radiogroup" aria-label="الوضع">
+              <button type="button" data-theme-opt="light" role="radio">فاتح</button>
+              <button type="button" data-theme-opt="dark" role="radio">غامق</button>
+              <button type="button" data-theme-opt="system" role="radio">زي الجهاز</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">لون البرنامج</span>
+            <div class="swatches" id="sBrand" role="radiogroup" aria-label="لون البرنامج">
+              <button type="button" data-color="#6e4b3b" title="بني ستر" style="--c:#6e4b3b"></button>
+              <button type="button" data-color="#9a5b68" title="وردي" style="--c:#9a5b68"></button>
+              <button type="button" data-color="#7a5a8c" title="بنفسجي" style="--c:#7a5a8c"></button>
+              <button type="button" data-color="#2f5d7c" title="كحلي" style="--c:#2f5d7c"></button>
+              <button type="button" data-color="#3d6b52" title="زيتي" style="--c:#3d6b52"></button>
+              <button type="button" data-color="#3a3532" title="رمادي غامق" style="--c:#3a3532"></button>
+              <label class="custom" title="لون تاني"><input type="color" id="sBrandCustom" aria-label="اختار لون تاني" /></label>
+            </div>
+          </div>
+          <p class="hint">بيتطبّق على طول. البواليص المطبوعة بتفضل بنفس شكلها.</p>
         </div>
         <div class="card">
           <h3>التشغيل في الخلفية</h3>

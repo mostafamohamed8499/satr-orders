@@ -1,7 +1,7 @@
 {
   "name": "satr-orders",
   "productName": "Satr Orders",
-  "version": "1.4.2",
+  "version": "1.5.0",
   "description": "إدارة أوردرات ستر - Shopify + بلاك هورس",
   "main": "main.js",
   "author": "Satr",
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run-tests.js",
+    "preview": "node test/build-preview.js",
     "extract-areas": "node scripts/extract-areas.js",
     "dist:mac": "electron-builder --mac",
     "dist:win": "electron-builder --win",

@@ -18,9 +18,13 @@
     mk(1032, 'دعاء', 'كفر ابو حسين', '', '', 'بجوار المسجد', ['deposit-200'], 470, [kh(1)], { phone: '' }),
   ];
   const ok = (data) => Promise.resolve({ ok: true, data });
+  const q = new URLSearchParams(location.search);
+  const settings = { depositPerPiece: 200, senderName: 'ستر', authMode: 'client', clientId: 'x', clientSecretSet: true, sound: true, bhNotes: 'المعاينة قبل الدفع - استبدال فقط', defaultShipping: 70, storeDomain: '0bhtzh-gk.myshopify.com', apiVersion: '2026-10',
+    theme: q.get('theme') || 'light', brandColor: q.get('brand') || '#6e4b3b' };
   const noop = () => () => {};
   window.satr = {
-    getSettings: () => ok({ depositPerPiece: 200, senderName: 'ستر', authMode: 'client', clientId: 'x', clientSecretSet: true, sound: true, bhNotes: 'المعاينة قبل الدفع - استبدال فقط', defaultShipping: 70, storeDomain: '0bhtzh-gk.myshopify.com', apiVersion: '2026-10' }),
+    getSettings: () => ok(settings),
+    saveSettings: (p) => { Object.assign(settings, p); return ok(settings); },
     listAreas: () => ok(window.__AREAS__),
     listOrders: () => ok(orders),
     getLoginItem: () => ok({ supported: true, openAtLogin: false }),
@@ -29,6 +33,6 @@
     listProducts: () => ok([{ id: 'p1', title: 'خمار شيفون', options: [{ name: 'اللون', values: ['أسود', 'كحلي'] }, { name: 'الطول', values: ['طويل', 'قصير'] }],
       variants: [['أسود', 'طويل'], ['أسود', 'قصير'], ['كحلي', 'طويل'], ['كحلي', 'قصير']].map(([c, l], i) => ({ id: 'v' + i, title: c + ' / ' + l, price: 400, available: true, options: { 'اللون': c, 'الطول': l } })) }]),
   };
-  for (const k of ['saveSettings', 'testConnection', 'refreshOrders', 'markDeposit', 'markShipped', 'setArea', 'openWhatsApp', 'printLabels', 'exportBlackHorse', 'createMessageOrder'])
+  for (const k of ['testConnection', 'refreshOrders', 'markDeposit', 'markShipped', 'setArea', 'openWhatsApp', 'printLabels', 'exportBlackHorse', 'createMessageOrder'])
     window.satr[k] = () => Promise.resolve({ ok: false, error: 'mock' });
 })();
