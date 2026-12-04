@@ -1,0 +1,129 @@
+/* Satr Orders — accounting connection in Settings: Supabase project, sign-in, offline queue,
+ * daily backup and restore. Every Supabase call happens in the main process (src/main/accounting.js).
+ * Loaded before app.js; uses its globals ($, t, api, busy, toast, esc, askModal, showView, LOCALE)
+ * only from functions that run after app.js has loaded. */
+'use strict';
+
+const acctState = { status: null };
+
+const ACCT_STATE_TEXT = {
+  not_configured: () => t('مش متوصّل — حطي رابط المشروع والـ anon key'),
+  signed_out: () => t('متوصّل — سجّلي دخول'),
+  ok: () => t('متوصّل'),
+  offline: () => t('مفيش إنترنت'),
+  paused: () => t('مشروع Supabase واقف'),
+  error: () => t('في مشكلة في الاتصال'),
+  unknown: () => t('جاري الاتصال…'),
+};
+
+function renderAcct(st) {
+  if (!st) return;
+  acctState.status = st;
+  const el = $('#acctState');
+  const kind = st.state === 'ok' || st.state === 'signed_out' ? 'ok' : st.state === 'offline' || st.state === 'not_configured' ? 'warn' : st.state === 'unknown' ? '' : 'err';
+  el.className = 'acct-state ' + kind;
+  $('#acctStateText').textContent = (ACCT_STATE_TEXT[st.state] || ACCT_STATE_TEXT.unknown)();
+  $('#acctMsg').textContent = st.state === 'ok' ? '' : st.message || '';
+  $('#acctMsg').classList.toggle('hidden', st.state === 'ok' || !st.message);
+
+  const s = state.settings || {};
+  if (document.activeElement !== $('#sAcctUrl')) $('#sAcctUrl').value = s.supabaseUrl || '';
+  $('#sAcctKey').placeholder = s.supabaseAnonKeySet ? t('محفوظ — سيبيه فاضي') : 'eyJ… / sb_publishable_…';
+
+  $('#acctLogin').classList.toggle('hidden', !st.configured || st.signedIn);
+  $('#acctUser').classList.toggle('hidden', !st.signedIn);
+  $('#acctWho').textContent = st.signedIn ? t('داخلة بـ {email} · المحل: {shop}', { email: st.email, shop: st.shopName || '…' }) : '';
+
+  $('#acctQueued').textContent = st.queued ? t('{n} عملية محفوظة على الجهاز ومستنية الاتصال', { n: st.queued }) : '';
+  $('#acctQueued').classList.toggle('hidden', !st.queued);
+  const failed = $('#acctFailed');
+  failed.innerHTML = (st.failed || [])
+    .map((f) => `<li><span>${esc(t('اترفضت: {label} — {error}', { label: f.label || '—', error: f.error || '' }))}</span>` +
+      `<button type="button" class="small" data-acct-retry="${esc(f.id)}">${esc(t('جرّبي تاني'))}</button>` +
+      `<button type="button" class="ghost small" data-acct-dismiss="${esc(f.id)}">${esc(t('شيليها'))}</button></li>`)
+    .join('');
+  failed.classList.toggle('hidden', !(st.failed || []).length);
+
+  $('#acctBackupInfo').textContent = st.lastBackup ? t('آخر نسخة: {day}', { day: st.lastBackup }) : t('لسه مفيش نسخة');
+  $('#acctBackupDir').textContent = st.backupDir || '';
+  $('#acctRestore').disabled = !!st.restoring;
+  $('#acctBackupNow').disabled = !!st.restoring;
+
+  // Paused project / expired sign-in: say so on every screen, with what to do.
+  const banner = st.configured && (st.state === 'paused' || (st.state === 'error' && st.message));
+  $('#acctBanner').classList.toggle('hidden', !banner);
+  $('#acctBannerText').textContent = banner ? st.message : '';
+}
+
+async function acctSaveConfig(btn) {
+  await busy(btn, async () => {
+    const st = await api('acctSaveConfig', { supabaseUrl: $('#sAcctUrl').value, supabaseAnonKey: $('#sAcctKey').value });
+    $('#sAcctKey').value = '';
+    state.settings = await api('getSettings');
+    renderAcct(st);
+    toast(st.state === 'ok' || st.state === 'signed_out' ? t('اتوصّل بـ Supabase') : st.message || t('اتحفظ'), st.state === 'ok' || st.state === 'signed_out' ? 'ok' : 'err');
+  });
+}
+
+async function acctSignIn(btn) {
+  await busy(btn, async () => {
+    const st = await api('acctSignIn', $('#acctEmail').value, $('#acctPassword').value);
+    $('#acctPassword').value = '';
+    renderAcct(st);
+    toast(t('اتسجّل الدخول'), 'ok');
+  });
+}
+
+async function acctBackupNow(btn) {
+  await busy(btn, async () => {
+    const r = await api('acctBackupNow');
+    renderAcct(r.status);
+    toast(t('اتعملت نسخة: {file}', { file: (r.file || '').split(/[\\/]/).pop() }), 'ok');
+  });
+}
+
+async function acctRestore(btn) {
+  await busy(btn, async () => {
+    const p = await api('acctPickRestore');
+    if (!p) return;
+    const s = p.summary;
+    const ok = await askModal({
+      title: t('استرجاع من نسخة'),
+      okText: t('استرجاع'),
+      html: `<p>${esc(t('النسخة: {file}', { file: p.file }))}</p>` +
+        `<p>${esc(t('معمولة: {at}', { at: new Date(s.createdAt).toLocaleString(LOCALE) }))}</p>` +
+        `<p>${esc(t('{n} قيد، من {from} لـ {to}', { n: s.entries, from: s.firstDate || '—', to: s.lastDate || '—' }))}</p>` +
+        `<p class="hint">${esc(t('القيود هتتسجّل تاني بنفس أرقامها وتواريخها. ده بيشتغل بس لو حسابات المحل على Supabase فاضية (مثلاً بعد ما المشروع اتمسح أو اتعمل جديد). لو النت قطع في النص، اعمليها تاني وهتكمّل من مكانها.'))}</p>`,
+    });
+    if (!ok) return;
+    const off = window.satr.onAcctRestoreProgress((pr) => { btn.textContent = t('بيسترجع… {step}/{of}', { step: pr.step, of: pr.of }); });
+    try {
+      const r = await api('acctRunRestore', p.token);
+      toast(t('اتسترجع {n} قيد', { n: r.entries }), 'ok');
+    } finally {
+      off();
+      btn.textContent = t('استرجاع من نسخة');
+    }
+  });
+}
+
+function initAccounting() {
+  $('#acctSaveCfg').onclick = (e) => acctSaveConfig(e.target);
+  $('#acctSignIn').onclick = (e) => acctSignIn(e.target);
+  $('#acctPassword').onkeydown = (e) => { if (e.key === 'Enter') acctSignIn($('#acctSignIn')); };
+  $('#acctSignOut').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctSignOut')));
+  $('#acctBackupNow').onclick = (e) => acctBackupNow(e.target);
+  $('#acctBackupDirBtn').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctChooseBackupDir')));
+  $('#acctOpenDir').onclick = (e) => busy(e.target, () => api('acctOpenBackupDir'));
+  $('#acctRestore').onclick = (e) => acctRestore(e.target);
+  $('#acctBannerRetry').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctReconnect')));
+  $('#acctBannerOpen').onclick = () => showView('settings');
+  $('#acctFailed').onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.acctRetry) busy(b, async () => renderAcct(await api('acctRetryFailed', b.dataset.acctRetry)));
+    if (b.dataset.acctDismiss) busy(b, async () => renderAcct(await api('acctDismissFailed', b.dataset.acctDismiss)));
+  };
+  window.satr.onAcctStatus(renderAcct);
+  api('acctStatus').then(renderAcct, () => {});
+}

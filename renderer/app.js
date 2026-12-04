@@ -1080,6 +1080,7 @@ async function init() {
     $('#syncText').textContent = 'مش متصل — كمّل الإعدادات';
   }
   resetForm();
+  initAccounting();
 }
 
 init();

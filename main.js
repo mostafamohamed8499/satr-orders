@@ -25,6 +25,7 @@ const O = require('./src/shared/orders');
 const { parseAreas } = require('./src/shared/areas');
 const L = require('./src/shared/lifecycle');
 const { readFirstSheet, writeWorkbook } = require('./src/main/xlsx');
+const { Accounting, errorMessage: acctErrorMessage } = require('./src/main/accounting');
 const I = require('./src/shared/i18n');
 const { t } = I;
 I.setDictionary(require('./src/shared/strings-en'), require('./src/shared/strings-en').HTML);
@@ -40,6 +41,7 @@ let client = null;
 let sync = null;
 let quitting = false; // true only when the user really quits (tray / Cmd+Q / installer)
 let lastStatus = null;
+let accounting = null; // Supabase accounting (created when the app is ready)
 const liveNotifications = new Set(); // keep references so click handlers aren't garbage-collected
 // Windows toasts read the icon with the OS, which can't look inside app.asar → use the unpacked copy.
 const ICON_PNG = path.join(ASSETS, 'icon.png').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
@@ -183,6 +185,8 @@ function startSync() {
     lastStatus = s;
     send('sync:status', s);
     updateTrayMenu();
+    // Keep the free Supabase project awake while the app is in use (rate-limited inside).
+    if (s.ok && accounting) accounting.ping().catch(() => {});
   });
   sync.on('new-orders', (orders) => {
     orders.forEach(notifyNewOrder);
@@ -594,6 +598,64 @@ handle('app:setLoginItem', (enabled) => {
   return { supported: true, openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin };
 });
 
+// ---------------- accounting (Supabase) ----------------
+// Every Supabase call happens here in the main process; the window only gets results.
+const acct = () => {
+  if (!accounting) throw new Error(t('البرنامج لسه بيفتح، جرّبي كمان ثانية'));
+  return accounting;
+};
+handle('acct:status', () => acct().status());
+handle('acct:saveConfig', async (cfg) => {
+  const partial = {};
+  if (cfg && typeof cfg.supabaseUrl === 'string') {
+    const url = cfg.supabaseUrl.trim().replace(/\/+$/, '');
+    if (url && !/^https:\/\/[a-z0-9-]+\.supabase\.co$/i.test(url)) throw new Error(t('رابط المشروع لازم يبقى بالشكل ده: https://xxxx.supabase.co'));
+    partial.supabaseUrl = url;
+  }
+  if (cfg && cfg.supabaseAnonKey) partial.supabaseAnonKey = String(cfg.supabaseAnonKey).trim();
+  settings.save(partial);
+  await acct().ping({ force: true });
+  return acct().status();
+});
+handle('acct:signIn', (email, password) => acct().signIn(email, password));
+handle('acct:signOut', () => acct().signOut());
+handle('acct:reconnect', async () => { await acct().tick(); return acct().status(); });
+handle('acct:backupNow', async () => {
+  const r = await acct().backupNow().catch((e) => { throw e.kind ? new Error(acctErrorMessage(e)) : e; });
+  return { file: r && r.file, status: acct().status() };
+});
+handle('acct:chooseBackupDir', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: t('اختاري فولدر النسخ الاحتياطية'),
+    defaultPath: acct().backupDir(),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (r.canceled || !r.filePaths[0]) return acct().status();
+  settings.save({ backupDir: r.filePaths[0] });
+  return acct().status();
+});
+handle('acct:openBackupDir', async () => {
+  const dir = acct().backupDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const err = await shell.openPath(dir);
+  if (err) throw new Error(err);
+  return true;
+});
+handle('acct:pickRestore', async () => {
+  const dir = acct().backupDir();
+  const r = await dialog.showOpenDialog(win, {
+    title: t('استرجاع من نسخة'),
+    defaultPath: fs.existsSync(dir) ? dir : undefined,
+    filters: [{ name: 'Satr backup', extensions: ['json'] }],
+    properties: ['openFile'],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  return acct().prepareRestore(r.filePaths[0]);
+});
+handle('acct:runRestore', (token) => acct().runRestore(token, (p) => send('acct:restoreProgress', p)));
+handle('acct:retryFailed', (id) => acct().retryFailed(String(id)));
+handle('acct:dismissFailed', (id) => acct().dismissFailed(String(id)));
+
 // ---------------- app lifecycle ----------------
 function startedHidden() {
   if (process.argv.includes('--hidden')) return true;
@@ -621,6 +683,9 @@ app.whenReady().then(() => {
   }
   createTray();
   startSync();
+  accounting = new Accounting({ settings, dirs: { userData: app.getPath('userData'), documents: app.getPath('documents') } });
+  accounting.on('status', (st) => send('acct:status', st));
+  accounting.start();
 });
 
 // The window is hidden, never destroyed, on close — so this only fires on a real quit.

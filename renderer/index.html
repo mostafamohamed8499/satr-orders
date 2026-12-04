@@ -24,6 +24,11 @@
   </aside>
 
   <main>
+    <div class="acct-banner hidden" id="acctBanner" role="alert">
+      <span id="acctBannerText"></span>
+      <button type="button" id="acctBannerRetry">اتصال تاني</button>
+      <button type="button" class="ghost" id="acctBannerOpen">الإعدادات</button>
+    </div>
     <!-- ORDERS -->
     <section id="view-orders" class="view active">
       <header class="topbar">
@@ -210,6 +215,38 @@
           </div>
           <p class="hint">البيانات السرية بتتشفّر على الجهاز. سيب الخانة فاضية عشان تفضل القيمة المحفوظة.</p>
         </div>
+        <div class="card" id="acctCard">
+          <h3>الحسابات (Supabase)</h3>
+          <div class="acct-state" id="acctState"><span class="dot"></span><span id="acctStateText">جاري الاتصال…</span></div>
+          <p class="hint acct-msg hidden" id="acctMsg"></p>
+          <label>رابط المشروع<input id="sAcctUrl" dir="ltr" placeholder="https://xxxx.supabase.co" autocomplete="off" /></label>
+          <label>الـ anon key<input id="sAcctKey" type="password" dir="ltr" autocomplete="off" /></label>
+          <div class="actions"><button id="acctSaveCfg">حفظ واتصال</button></div>
+
+          <div id="acctLogin" class="acct-block hidden">
+            <h4 class="subhead">تسجيل الدخول</h4>
+            <label>الإيميل<input id="acctEmail" type="email" dir="ltr" autocomplete="username" /></label>
+            <label>الباسورد<input id="acctPassword" type="password" dir="ltr" autocomplete="current-password" /></label>
+            <div class="actions"><button id="acctSignIn" class="primary">دخول</button></div>
+            <p class="hint">الحساب بيتعمل مرة واحدة من لوحة Supabase (Authentication ← Users ← Add user). التسجيل من البرنامج مقفول.</p>
+          </div>
+
+          <div id="acctUser" class="acct-block hidden">
+            <p class="acct-who"><span id="acctWho"></span> <button type="button" class="ghost small" id="acctSignOut">خروج</button></p>
+            <p class="hint hidden" id="acctQueued"></p>
+            <ul class="acct-failed hidden" id="acctFailed"></ul>
+            <h4 class="subhead">النسخة الاحتياطية</h4>
+            <p class="hint top" id="acctBackupInfo"></p>
+            <p class="hint acct-dir" id="acctBackupDir" dir="ltr"></p>
+            <div class="actions">
+              <button id="acctBackupNow" class="primary">نسخة دلوقتي</button>
+              <button id="acctBackupDirBtn">تغيير الفولدر</button>
+              <button id="acctOpenDir" class="ghost">فتح الفولدر</button>
+              <button id="acctRestore" class="ghost">استرجاع من نسخة</button>
+            </div>
+            <p class="hint">بتتعمل نسخة لوحدها كل يوم والبرنامج مفتوح، وبيتحفظ آخر 30 يوم. الاسترجاع بيعيد كل القيود بنفس أرقامها في محل فاضي.</p>
+          </div>
+        </div>
         <div class="card">
           <h3>بيانات المتجر</h3>
           <div class="row2">
@@ -316,6 +353,7 @@
   <script src="../src/shared/orders.js"></script>
   <script src="../src/shared/lifecycle.js"></script>
   <script src="returns.js"></script>
+  <script src="accounting.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

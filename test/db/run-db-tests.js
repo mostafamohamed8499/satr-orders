@@ -8,19 +8,26 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..', '..');
 const MIGRATIONS = path.join(ROOT, 'supabase', 'migrations');
 
-/** Returns { passed, failed, results: [{ n, name, ok, got?, expected? }] }. */
-async function runDbTests() {
+/** A fresh in-memory Postgres with the Supabase shim and every migration applied. */
+async function freshDb() {
   const { PGlite } = await import('@electric-sql/pglite');
   const db = new PGlite();
-  try {
-    await db.exec(fs.readFileSync(path.join(__dirname, 'supabase-shim.sql'), 'utf8'));
-    for (const f of fs.readdirSync(MIGRATIONS).filter((x) => x.endsWith('.sql')).sort()) {
-      try {
-        await db.exec(fs.readFileSync(path.join(MIGRATIONS, f), 'utf8'));
-      } catch (e) {
-        throw new Error(`migration ${f} failed: ${e.message}`);
-      }
+  await db.exec(fs.readFileSync(path.join(__dirname, 'supabase-shim.sql'), 'utf8'));
+  for (const f of fs.readdirSync(MIGRATIONS).filter((x) => x.endsWith('.sql')).sort()) {
+    try {
+      await db.exec(fs.readFileSync(path.join(MIGRATIONS, f), 'utf8'));
+    } catch (e) {
+      await db.close();
+      throw new Error(`migration ${f} failed: ${e.message}`);
     }
+  }
+  return db;
+}
+
+/** Returns { passed, failed, results: [{ n, name, ok, got?, expected? }] }. */
+async function runDbTests() {
+  const db = await freshDb();
+  try {
     try {
       await db.exec(fs.readFileSync(path.join(__dirname, 'ledger-tests.sql'), 'utf8'));
     } catch (e) {
@@ -34,7 +41,7 @@ async function runDbTests() {
   }
 }
 
-module.exports = { runDbTests };
+module.exports = { runDbTests, freshDb };
 
 if (require.main === module) {
   runDbTests().then((rep) => {

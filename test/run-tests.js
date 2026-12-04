@@ -787,7 +787,7 @@ const rawOrder = (over = {}) => ({
   I.setDictionary(EN, EN.HTML);
   await test('every t() string has an English entry, with the same {placeholders}', () => {
     const keys = new Set();
-    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js']) {
+    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js']) {
       const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
       for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
     }
@@ -809,9 +809,10 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual(missing, []);
     // plain Arabic text in index.html (translated by translateTree)
     const html = fs.readFileSync(path.join(ROOT, 'renderer/index.html'), 'utf8');
-    for (const id of ['view-returns', 'view-settle']) {
+    for (const id of ['view-returns', 'view-settle', 'view-settings']) {
       const block = html.slice(html.indexOf(`id="${id}"`), html.indexOf('</section>', html.indexOf(`id="${id}"`)));
-      const texts = [...block.matchAll(/>([^<>]*[؀-ۿ][^<>]*)</g)].map((m) => I.norm(m[1])).filter(Boolean);
+      // elements marked lang="ar" (the language switch) stay Arabic in both languages
+      const texts = [...block.matchAll(/<([^<>]*)>([^<>]*[؀-ۿ][^<>]*)</g)].filter((m) => !/\blang="ar"/.test(m[1])).map((m) => I.norm(m[2])).filter(Boolean);
       assert.deepStrictEqual(texts.filter((k) => !norm.has(k)), [], id);
     }
   });
@@ -837,6 +838,8 @@ const rawOrder = (over = {}) => ({
     assert.ok(src.includes('tagsAdd('));
     assert.ok(!/tagsRemove|orderUpdate/.test(src), 'no tagsRemove / orderUpdate (which would overwrite tags)');
   });
+
+  await require('./accounting-tests')(test);
 
   // ---- Database (supabase/migrations on an in-memory Postgres via PGlite; never a real project) ----
   console.log('\nDatabase (PGlite):');

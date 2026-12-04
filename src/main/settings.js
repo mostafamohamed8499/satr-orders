@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const { app, safeStorage } = require('electron');
 
-const SECRET_KEYS = ['clientSecret', 'adminToken'];
+const SECRET_KEYS = ['clientSecret', 'adminToken', 'supabaseAnonKey', 'supabaseSession'];
+// Set by the app itself, never from the Settings form (and never sent to the window).
+const INTERNAL_KEYS = ['supabaseSession', 'acctOrgId', 'acctShopName', 'acctLastBackup', 'acctLastPing'];
 const THEMES = ['system', 'light', 'dark'];
 const LANGUAGES = ['ar', 'en'];
 const BLACK_HORSE_RATES = require('../shared/blackhorse-rates');
@@ -34,6 +36,15 @@ const DEFAULTS = {
   // Editable in Settings; a governorate with no price falls back to defaultShipping.
   shippingRates: { ...BLACK_HORSE_RATES },
   shippingRatesEdited: false, // true once prices were changed in Settings on this device
+  // Accounting on Supabase (Phase 2). Only the project URL + anon key: RLS does the rest.
+  supabaseUrl: '',
+  supabaseAnonKey: '',
+  backupDir: '', // empty = Documents/Satr Backups
+  supabaseSession: '', // JSON of the signed-in session, encrypted like the other secrets
+  acctOrgId: '',
+  acctShopName: '',
+  acctLastBackup: '', // YYYY-MM-DD of the last daily backup
+  acctLastPing: 0, // ms timestamp of the last keep-awake ping
 };
 
 /** Keep only governorate → non-negative number; blank removes the price. */
@@ -86,13 +97,18 @@ function load() {
   return s;
 }
 
-function save(partial) {
+function save(partial, { internal = false } = {}) {
   const current = load();
   const next = { ...current };
   for (const [k, v] of Object.entries(partial || {})) {
     if (!(k in DEFAULTS)) continue;
-    // Empty secret field from the UI means "keep the saved one".
-    if (SECRET_KEYS.includes(k) && (v === '' || v == null)) continue;
+    if (INTERNAL_KEYS.includes(k) !== internal) continue;
+    // Empty secret field from the UI means "keep the saved one" (the app itself may clear one).
+    if (SECRET_KEYS.includes(k) && (v === '' || v == null)) {
+      if (internal) next[k] = '';
+      continue;
+    }
+    if (k === 'supabaseUrl') { next[k] = String(v || '').trim().replace(/\/+$/, ''); continue; }
     if (k === 'shippingRates') { next[k] = cleanRates(v); next.shippingRatesEdited = true; continue; }
     if (k === 'shippingRatesEdited') continue;
     if (k === 'theme') { if (THEMES.includes(v)) next.theme = v; continue; }
@@ -116,6 +132,8 @@ function publicView() {
     out[k] = '';
     out[k + 'Set'] = !!s[k];
   }
+  delete out.supabaseSession;
+  delete out.supabaseSessionSet;
   return out;
 }
 
@@ -124,4 +142,7 @@ const isConfigured = () => {
   return !!s.storeDomain && (s.authMode === 'token' ? !!s.adminToken : !!(s.clientId && s.clientSecret));
 };
 
-module.exports = { load, save, publicView, isConfigured, DEFAULTS, THEMES };
+/** For the app's own state (session, shop id, last backup): may clear secrets. */
+const saveInternal = (partial) => save(partial, { internal: true });
+
+module.exports = { load, save, saveInternal, publicView, isConfigured, DEFAULTS, THEMES, INTERNAL_KEYS };

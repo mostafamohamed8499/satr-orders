@@ -493,3 +493,22 @@ table.statementtbl td.neg { color: var(--danger); font-weight: 600; }
 .modal .actions { justify-content: flex-end; margin-top: 14px; }
 .modal label.inline { margin: 6px 0; }
 input[type="date"] { min-height: 40px; }
+
+/* ---------------- accounting (Supabase) ---------------- */
+.acct-state { display: flex; align-items: center; gap: 9px; padding: 10px 14px; border-radius: var(--r); background: var(--surface-2); font-size: 14px; margin-bottom: 12px; }
+.acct-state .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.acct-state.ok .dot { background: #3aa66b; }
+.acct-state.warn { background: var(--awaiting-bg); color: var(--awaiting); }
+.acct-state.warn .dot { background: var(--awaiting); }
+.acct-state.err { background: var(--danger-bg); color: var(--danger); }
+.acct-state.err .dot { background: var(--danger); }
+.acct-msg { margin: -4px 0 12px; }
+.acct-block { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); }
+.acct-who { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0 4px; font-size: 14px; }
+.acct-dir { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; word-break: break-all; text-align: start; margin-top: 2px; }
+.acct-failed { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; }
+.acct-failed li { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--danger-bg); color: var(--danger); font-size: 13.5px; }
+.acct-failed li span { flex: 1; }
+button.small { padding: 4px 10px; font-size: 13px; }
+.acct-banner { display: flex; align-items: center; gap: 10px; margin: 14px 24px 0; padding: 12px 16px; border-radius: var(--r); background: var(--awaiting-bg); color: var(--awaiting); font-size: 14px; line-height: 1.6; }
+.acct-banner span { flex: 1; }
