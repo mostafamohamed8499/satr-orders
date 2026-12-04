@@ -838,6 +838,17 @@ const rawOrder = (over = {}) => ({
     assert.ok(!/tagsRemove|orderUpdate/.test(src), 'no tagsRemove / orderUpdate (which would overwrite tags)');
   });
 
+  // ---- Database (supabase/migrations on an in-memory Postgres via PGlite; never a real project) ----
+  console.log('\nDatabase (PGlite):');
+  let db = null;
+  await test('db: migrations apply and the test block reports back', async () => {
+    db = await require('./db/run-db-tests').runDbTests();
+    assert.ok(db.results.length >= 70, `only ${db.results.length} DB steps ran`);
+  });
+  for (const r of (db && db.results) || []) {
+    await test(`db ${r.n}: ${r.name}`, () => assert.ok(r.ok, `${r.got}${r.expected ? ` (expected ${r.expected})` : ''}`));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed${skipped ? ', ' + skipped + ' SKIPPED' : ''}. Sample files in ${OUT}\n`);
   process.exit(failed ? 1 : 0);
 })();
