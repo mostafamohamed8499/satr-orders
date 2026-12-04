@@ -1,0 +1,405 @@
+/* Posting rules (src/accounting/rules.js) against docs/ACCOUNTING_RULES.md: every worked example
+ * in §5 must come out exactly as written there, plus balancing, reversal, idempotency (the same
+ * event twice = one entry) and closed periods. Runs on a small in-memory ledger that behaves like
+ * post_journal_entry (same key → the entry already posted). The same examples run again on the
+ * real database in accounting-tests.js. Called from test/run-tests.js. */
+'use strict';
+const assert = require('assert');
+const { money, ZERO } = require('../src/accounting/money');
+const E = require('../src/accounting/entry');
+const R = require('../src/accounting/rules');
+
+/** In-memory ledger: validates like the app, dedups by idempotency key like the database. */
+class MiniLedger {
+  constructor() { this.entries = []; this.byKey = new Map(); }
+  post(draft) {
+    const v = E.validateEntry(draft);
+    if (!v.ok) throw new Error(`invalid entry ${draft.idempotencyKey}: ${v.errors.map((e) => e.message).join('; ')}`);
+    if (draft.idempotencyKey && this.byKey.has(draft.idempotencyKey)) return this.byKey.get(draft.idempotencyKey);
+    const id = `e${this.entries.length + 1}`;
+    const e = {
+      id, idempotency_key: draft.idempotencyKey, source_type: draft.sourceType, status: 'posted', entry_date: draft.entryDate,
+      lines: v.entry.lines.map((l) => ({ account_key: l.account.key || l.account.id, debit: l.debit, credit: l.credit, order_ref: l.orderRef || null, product_ref: l.productRef || null })),
+    };
+    this.entries.push(e);
+    if (draft.idempotencyKey) this.byKey.set(draft.idempotencyKey, id);
+    return id;
+  }
+  reverse(id) {
+    const e = this.entries.find((x) => x.id === id);
+    if (e.status === 'reversed') throw new Error('already reversed');
+    e.status = 'reversed';
+    const r = { id: `e${this.entries.length + 1}`, idempotency_key: null, source_type: 'reversal', status: 'posted', lines: E.mirrorLines(e.lines) };
+    this.entries.push(r);
+    return r.id;
+  }
+  /** post_opening_balances: the difference goes to opening_balance. */
+  opening(lines, day) {
+    const d = lines.reduce((a, l) => a.plus(l.debit).minus(l.credit), ZERO);
+    const all = d.isZero() ? lines : [...lines, d.gt(0) ? { account: { key: 'opening_balance' }, debit: '0', credit: d.toString() } : { account: { key: 'opening_balance' }, debit: d.abs().toString(), credit: '0' }];
+    return this.post({ entryDate: day, description: 'Opening balances', sourceType: 'opening_import', idempotencyKey: 'opening', lines: all });
+  }
+  postAll(drafts) { return drafts.map((d) => this.post(d)); }
+  /** Debit − credit per account key (an asset's balance; a liability shows negative). */
+  bal(key, ref) {
+    let b = ZERO;
+    for (const e of this.entries) for (const l of e.lines) if (l.account_key === key && (!ref || l.order_ref === ref)) b = b.plus(l.debit).minus(l.credit);
+    return b;
+  }
+  credit(key, ref) { return this.bal(key, ref).negated(); }
+  profit() {
+    const rev = ['sales_revenue', 'shipping_income', 'forfeited_deposits'].reduce((a, k) => a.plus(this.credit(k)), ZERO).minus(this.bal('sales_discounts'));
+    const exp = ['cogs', 'shipping_costs', 'cod_fees', 'ads_meta', 'inventory_adjustment', 'other_expenses', 'rounding_diff'].reduce((a, k) => a.plus(this.bal(k)), ZERO);
+    return rev.minus(exp);
+  }
+  state(ref) { return R.orderStates(this.entries).get(String(ref)) || R.emptyState(); }
+  count(type) { return this.entries.filter((e) => e.source_type === type).length; }
+  /** One sync pass for one order: plan from what the ledger holds, post. */
+  sync(o, ctx) {
+    const p = R.planOrder(o, this.state(o.legacyId), ctx);
+    this.postAll(p.entries);
+    return p;
+  }
+}
+
+const eq = (a, b, msg) => assert.strictEqual(money(a).toString(), money(b).toString(), msg);
+const lineSet = (draft) => draft.lines.map((l) => `${l.debit !== '0' ? 'Dr' : 'Cr'} ${l.account.key || l.account.id} ${money(l.debit !== '0' ? l.debit : l.credit)}`).sort();
+
+const COST = new Map([['v600', '250'], ['v830', '250'], ['v700', '280']]);
+const costOf = (i) => (COST.has(i.variantId) ? money(COST.get(i.variantId)) : null);
+const CTX = { booksStart: '2027-01-01', today: '2027-01-10', gatewayWallets: { instapay: 'bank', 'bank transfer': 'bank' }, defaultWallet: 'vodafone_cash', costOf };
+const ctx = (over = {}) => ({ ...CTX, ...over });
+
+// §5 example 1: 2 × 600 + shipping 70 = 1,270, deposit 400 on Vodafone Cash, cost 2 × 250.
+const depositOrder = (over = {}) => ({
+  id: 'gid://shopify/Order/1001', legacyId: '1001', name: '#1001', createdAt: '2027-01-08T10:00:00Z',
+  total: 1270, shipping: 70, financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'],
+  items: [{ title: 'خمار', variantId: 'v600', price: 600, quantity: 2 }],
+  tags: ['deposit-400'], depositWallet: 'vodafone_cash', ...over,
+});
+
+module.exports = async function rulesTests(test) {
+  console.log('\nAccounting: posting rules (docs/ACCOUNTING_RULES.md)');
+
+  await test('§2 order values: products, discount, shipping, deposit, cost, Cairo days', () => {
+    const f = R.orderFacts(depositOrder({ total: 1200, deliveredAt: '2027-01-11T23:30:00Z' }), { costOf });
+    eq(f.itemsValue, 1200); eq(f.shipping, 70); eq(f.discount, 70); eq(f.deposit, 400); eq(f.cost, 500);
+    assert.strictEqual(f.deliveredDay, '2027-01-12', '23:30 UTC is already the 12th in Cairo');
+    assert.strictEqual(f.wallet, 'vodafone_cash');
+    assert.strictEqual(R.orderFacts(depositOrder({ depositWallet: '' }), { defaultWallet: 'cash' }).wallet, 'cash');
+    eq(R.depositTag({ tags: ['deposit-200', 'deposit-400', 'deposit-x'] }), 400);
+    assert.strictEqual(R.orderFacts(depositOrder({ items: [{ title: 'x', variantId: 'nope', price: 1, quantity: 1 }] }), { costOf }).cost, null);
+  });
+
+  await test('§5 example 1 (deposit, COD): every entry exactly as in the file; courier 0, profit 696', () => {
+    const L = new MiniLedger();
+    // س1 — the deposit.
+    let p = L.sync(depositOrder(), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr customer_deposits 400', 'Dr vodafone_cash 400']]);
+    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:deposit:400');
+    // س2 — shipped: nothing.
+    p = L.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx());
+    assert.strictEqual(p.entries.length, 0);
+    // س3 — delivered: revenue + cost.
+    const delivered = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
+    p = L.sync(delivered, ctx({ today: '2027-01-12' }));
+    assert.deepStrictEqual(p.entries.map(lineSet), [
+      ['Cr sales_revenue 1200', 'Cr shipping_income 70', 'Dr courier_receivable 870', 'Dr customer_deposits 400'],
+      ['Cr inventory 500', 'Dr cogs 500'],
+    ]);
+    assert.ok(p.entries.every((e) => e.entryDate === '2027-01-12'));
+    // س6 — the statement: transfer and fees, separately.
+    const st = R.planSettlement({ ref: 'BH-1', day: '2027-01-15', wallet: 'bank', received: 796, shippingFees: 65, codFees: 9, feeColumns: true });
+    assert.deepStrictEqual(st.map(lineSet), [
+      ['Cr courier_receivable 796', 'Dr bank 796'],
+      ['Cr courier_receivable 74', 'Dr cod_fees 9', 'Dr shipping_costs 65'],
+    ]);
+    L.postAll(st);
+    eq(L.bal('courier_receivable'), 0);
+    eq(L.bal('customer_deposits'), 0);
+    eq(L.bal('vodafone_cash'), 400); eq(L.bal('bank'), 796);
+    eq(L.profit(), 696);
+    assert.strictEqual(L.entries.length, 5);
+  });
+
+  await test('§5 example 1, refused: deposit kept (+400), return fee 65 from the statement → +335', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx());
+    const p = L.sync(depositOrder({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-13T12:00:00Z' }), ctx({ today: '2027-01-13' }));
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr forfeited_deposits 400', 'Dr customer_deposits 400']]);
+    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:forfeit');
+    L.postAll(R.planSettlement({ ref: 'BH-2', day: '2027-01-15', returnFees: 65, feeColumns: true }));
+    eq(L.bal('customer_deposits'), 0);
+    eq(L.profit(), 335);
+    // س5 — the return reaching the warehouse: nothing more.
+    assert.strictEqual(L.sync(depositOrder({ tags: ['deposit-400', 'shipped', 'returned', 'return-received'], returnReason: 'refused', returnedAt: '2027-01-13T12:00:00Z' }), ctx()).entries.length, 0);
+  });
+
+  await test('§5 example 2 (paid in full by InstaPay → bank): deposits back to 0, profit 585', () => {
+    const L = new MiniLedger();
+    const o = (over) => ({
+      id: 'gid://shopify/Order/1002', legacyId: '1002', name: '#1002', createdAt: '2027-01-08T10:00:00Z', total: 900, shipping: 70,
+      financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T10:05:00Z',
+      items: [{ title: 'عباية', variantId: 'v830', price: 830, quantity: 1 }], tags: [], ...over,
+    });
+    let p = L.sync(o(), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr customer_deposits 900', 'Dr bank 900']]);
+    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1002:paid');
+    assert.strictEqual(p.entries[0].entryDate, '2027-01-08');
+    p = L.sync(o({ tags: ['shipped', 'delivered'], deliveredAt: '2027-01-11T10:00:00Z' }), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [
+      ['Cr sales_revenue 830', 'Cr shipping_income 70', 'Dr customer_deposits 900'],
+      ['Cr inventory 250', 'Dr cogs 250'],
+    ], 'COD = 0: no courier line');
+    L.postAll(R.planSettlement({ ref: 'BH-3', day: '2027-01-15', shippingFees: 65, feeColumns: true }));
+    eq(L.bal('customer_deposits', '1002'), 0, 'never below zero');
+    eq(L.profit(), 585);
+  });
+
+  await test('§5 example 3 (all-returns statement): one fees entry of 195, no transfer', () => {
+    const st = R.planSettlement({ ref: 'BH-R', day: '2027-01-20', returnFees: 195, feeColumns: true, received: 0 });
+    assert.deepStrictEqual(st.map(lineSet), [['Cr courier_receivable 195', 'Dr shipping_costs 195']]);
+    assert.strictEqual(st[0].idempotencyKey, 'settlement:BH-R:fees');
+    const L = new MiniLedger();
+    L.postAll(st);
+    eq(L.bal('courier_receivable'), -195, 'the receivable drops; the next collections offset it');
+    // Paying Black Horse what's owed.
+    L.post(R.courierPaymentDraft({ day: '2027-01-21', wallet: 'bank', amount: 195, key: 'courier_payment:1' }));
+    eq(L.bal('courier_receivable'), 0);
+  });
+
+  await test('§5 example 4 (order crossing the start date): opening deposit per order, in-transit stock', () => {
+    const o = (over) => ({
+      id: 'gid://shopify/Order/990', legacyId: '990', name: '#990', createdAt: '2026-12-20T10:00:00Z', total: 770, shipping: 70,
+      financialStatus: 'PENDING', items: [{ title: 'طقم', variantId: 'v700', price: 700, quantity: 1 }],
+      tags: ['deposit-300', 'shipped'], depositWallet: 'vodafone_cash', ...over,
+    });
+    const L = new MiniLedger();
+    // Before its opening deposit is entered: review, nothing posted.
+    let p = L.sync(o(), ctx({ today: '2027-01-02' }));
+    assert.strictEqual(p.entries.length, 0);
+    assert.strictEqual(p.reviews[0].reason, 'عربون قبل بداية الدفاتر ومش متسجّل في الأرصدة الافتتاحية');
+    // Opening: the order's deposit on its own line; inventory = warehouse + in transit.
+    const cand = R.openingCandidates([o(), { ...o(), legacyId: '980', name: '#980', tags: ['deposit-200', 'shipped', 'delivered'], deliveredAt: '2026-12-29T10:00:00Z' }], '2027-01-01', costOf);
+    assert.deepStrictEqual(cand.deposits, [{ id: '990', name: '#990', amount: '300', paid: false }], 'delivered before the start: not open');
+    eq(cand.inTransit, 280);
+    const od = R.openingDepositDraft({ ...cand.deposits[0], booksStart: '2027-01-01' });
+    assert.deepStrictEqual(lineSet(od), ['Cr customer_deposits 300', 'Dr opening_balance 300']);
+    assert.strictEqual(od.idempotencyKey, 'order:990:opening_deposit');
+    L.post(od);
+    L.opening(R.openingLines({ vodafone_cash: 5000, inventory: money(1000).plus(cand.inTransit) }), '2027-01-01');
+    // No deposit entry after opening (tag 300 = opening 300).
+    assert.strictEqual(L.sync(o(), ctx({ today: '2027-01-03' })).entries.length, 0);
+    // Delivered 2027-01-05: its own deposit clears, courier only 470.
+    p = L.sync(o({ tags: ['deposit-300', 'shipped', 'delivered'], deliveredAt: '2027-01-05T10:00:00Z' }), ctx({ today: '2027-01-05' }));
+    assert.deepStrictEqual(p.entries.map(lineSet), [
+      ['Cr sales_revenue 700', 'Cr shipping_income 70', 'Dr courier_receivable 470', 'Dr customer_deposits 300'],
+      ['Cr inventory 280', 'Dr cogs 280'],
+    ]);
+    eq(L.bal('customer_deposits', '990'), 0);
+    eq(L.bal('courier_receivable'), 470);
+    eq(L.bal('inventory'), 1000, 'the in-transit 280 left at delivery');
+  });
+
+  await test('idempotency: the same event twice is one entry (planning and posting)', () => {
+    const L = new MiniLedger();
+    const d = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
+    L.sync(d, ctx());
+    const n = L.entries.length;
+    assert.strictEqual(n, 3);
+    assert.strictEqual(L.sync(d, ctx()).entries.length, 0, 'second pass plans nothing');
+    // Posting the same drafts again (e.g. a lost answer from the server) adds nothing.
+    L.postAll(R.planOrder(d, R.emptyState(), ctx()).entries);
+    assert.strictEqual(L.entries.length, n);
+    // A settlement statement imported twice.
+    const st = R.planSettlement({ ref: 'BH-9', day: '2027-01-15', wallet: 'bank', received: 796, shippingFees: 74, feeColumns: true });
+    L.postAll(st); L.postAll(R.planSettlement({ ref: 'BH-9', day: '2027-01-15', wallet: 'bank', received: 796, shippingFees: 74, feeColumns: true }));
+    assert.strictEqual(L.entries.length, n + 2);
+  });
+
+  await test('س1: a bigger deposit posts only the difference; a COD order marked paid is not prepaid', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-200'] }), ctx());
+    const p = L.sync(depositOrder({ tags: ['deposit-200', 'deposit-400'] }), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr customer_deposits 200', 'Dr vodafone_cash 200']]);
+    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:deposit:400');
+    eq(L.bal('customer_deposits', '1001'), -400);
+    assert.strictEqual(L.sync(depositOrder({ tags: ['deposit-400'], financialStatus: 'PAID' }), ctx()).entries.length, 0);
+  });
+
+  await test('س1ب: an unmapped payment method goes to review; nothing posted for it', () => {
+    const L = new MiniLedger();
+    const p = L.sync(depositOrder({ tags: [], financialStatus: 'PAID', gateways: ['Paymob'] }), ctx());
+    assert.strictEqual(p.entries.length, 0);
+    assert.deepStrictEqual(p.reviews.map((r) => r.reason), ['طريقة الدفع مش متربطة بمحفظة']);
+  });
+
+  await test('س4/س4ب/س7: exchange, fully paid refusal, return after delivery → review; cancel forfeits', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx());
+    let p = L.sync(depositOrder({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'exchange', returnedAt: '2027-01-13T10:00:00Z' }), ctx());
+    assert.deepStrictEqual([p.entries.length, p.reviews[0].reason], [0, 'استبدال: انقل العربون للأوردر الجديد']);
+    p = R.planOrder(depositOrder({ tags: ['deposit-400', 'shipped', 'delivered', 'returned'], deliveredAt: '2027-01-12T10:00:00Z', returnedAt: '2027-01-14T10:00:00Z' }), L.state('1001'), ctx());
+    assert.deepStrictEqual([p.entries.length, p.reviews[0].reason], [0, 'اترجع بعد ما اتسلّم']);
+
+    const P = new MiniLedger();
+    const paid = (over) => depositOrder({ tags: [], financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T10:00:00Z', ...over });
+    P.sync(paid(), ctx());
+    p = P.sync(paid({ tags: ['shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-13T10:00:00Z' }), ctx());
+    assert.deepStrictEqual([p.entries.length, p.reviews[0].reason], [0, 'أوردر مدفوع كله واترفض']);
+
+    const C = new MiniLedger();
+    C.sync(depositOrder(), ctx());
+    p = C.sync(depositOrder({ cancelledAt: '2027-01-09T10:00:00Z' }), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr forfeited_deposits 400', 'Dr customer_deposits 400']]);
+    assert.strictEqual(p.entries[0].entryDate, '2027-01-09');
+    // Cancelled without a deposit: nothing.
+    assert.strictEqual(new MiniLedger().sync(depositOrder({ tags: [], cancelledAt: '2027-01-09T10:00:00Z' }), ctx()).entries.length, 0);
+  });
+
+  await test('س7: «رجّعت العربون» after the deposit was forfeited: reverse the forfeit, then refund', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder(), ctx());
+    L.sync(depositOrder({ cancelledAt: '2027-01-09T10:00:00Z' }), ctx());
+    const st = L.state('1001');
+    L.reverse(st.entries.get('order:1001:forfeit').id);
+    const held = L.state('1001').prepaid;
+    eq(held, 400);
+    L.post(R.refundDraft({ id: '1001', name: '#1001', amount: held, wallet: 'vodafone_cash', day: '2027-01-10' }));
+    eq(L.bal('customer_deposits', '1001'), 0); eq(L.bal('vodafone_cash'), 0); eq(L.credit('forfeited_deposits'), 0);
+    assert.strictEqual(L.sync(depositOrder({ cancelledAt: '2027-01-09T10:00:00Z' }), ctx()).entries.length, 0, 'not forfeited again');
+  });
+
+  await test('س13: product without a cost → delivery posted, cost waits in review; posted once known', () => {
+    const L = new MiniLedger();
+    const o = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', items: [{ title: 'جديد', variantId: 'vNew', price: 600, quantity: 2 }] });
+    let p = L.sync(o, ctx());
+    assert.deepStrictEqual(p.entries.map((e) => e.sourceType), ['order_deposit', 'order_delivered']);
+    assert.deepStrictEqual(p.reviews.map((r) => [r.reason, r.products]), [['منتج من غير تكلفة', ['جديد']]]);
+    const withCost = { ...ctx(), costOf: () => money(240) };
+    p = L.sync(o, withCost);
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr inventory 480', 'Dr cogs 480']]);
+    assert.strictEqual(p.entries[0].entryDate, '2027-01-12', 'month still open: dated at delivery');
+    // Month closed meanwhile: dated today.
+    const M = new MiniLedger();
+    M.sync(o, ctx());
+    p = M.sync(o, { ...withCost, closedThrough: '2027-01-31', today: '2027-02-03' });
+    assert.strictEqual(p.entries[0].entryDate, '2027-02-03');
+  });
+
+  await test('closed periods: an event in a closed month is not posted; it goes to review', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx());
+    const o = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
+    const p = L.sync(o, ctx({ closedThrough: '2027-01-31', today: '2027-02-02' }));
+    assert.strictEqual(p.entries.length, 0);
+    assert.deepStrictEqual(p.reviews.map((r) => r.reason), ['الشهر مقفول']);
+    // Reopened → posted normally.
+    assert.strictEqual(L.sync(o, ctx({ today: '2027-02-02' })).entries.length, 2);
+  });
+
+  await test('balancing: every planned entry balances; rounding ≤ 0.01 goes to rounding_diff (س15)', () => {
+    const o = depositOrder({ total: 1269.995, tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
+    const p = R.planOrder(o, R.emptyState(), ctx());
+    for (const e of p.entries) assert.ok(E.validateEntry(e).ok, e.idempotencyKey);
+    const draft = { entryDate: '2027-01-01', lines: [{ account: { key: 'cash' }, debit: '10.005', credit: '0' }, { account: { key: 'sales_revenue' }, debit: '0', credit: '10' }] };
+    assert.deepStrictEqual(lineSet(R.balanced(draft)), ['Cr rounding_diff 0.005', 'Cr sales_revenue 10', 'Dr cash 10.005']);
+    assert.strictEqual(R.balanced({ ...draft, lines: [draft.lines[0], { ...draft.lines[1], credit: '9' }] }), null, 'bigger difference → review');
+    const extra = R.planOrder(depositOrder({ total: 1400, tags: ['deposit-400', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), R.emptyState(), ctx());
+    assert.ok(extra.reviews.some((r) => r.reason === 'إجمالي الأوردر أكبر من المنتجات + الشحن'));
+  });
+
+  await test('reversal: mirrored lines bring every balance back; the key stays used', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx());
+    const del = L.state('1001').entries.get('order:1001:delivered').id;
+    L.reverse(del);
+    eq(L.bal('courier_receivable'), 0); eq(L.credit('sales_revenue'), 0); eq(L.bal('customer_deposits', '1001'), -400);
+    assert.throws(() => L.reverse(del), /already reversed/);
+    assert.ok(L.state('1001').keys.has('order:1001:delivered'));
+    assert.strictEqual(L.state('1001').delivered, null);
+  });
+
+  await test('changed after posting: a later price change goes to review, no new entry', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-400', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx());
+    const p = L.sync(depositOrder({ tags: ['deposit-400', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', items: [{ title: 'خمار', variantId: 'v600', price: 550, quantity: 2 }], total: 1170 }), ctx());
+    assert.deepStrictEqual([p.entries.length, p.reviews.map((r) => r.reason)], [0, ['الأوردر اتغيّر بعد ما اتسجّل']]);
+  });
+
+  await test('before the books start: nothing is posted for events dated earlier', () => {
+    const L = new MiniLedger();
+    assert.strictEqual(L.sync(depositOrder({ createdAt: '2027-01-08T10:00:00Z' }), ctx({ today: '2026-12-20' })).entries.length, 0);
+    const old = depositOrder({ createdAt: '2026-11-01T10:00:00Z', tags: ['deposit-400', 'delivered'], deliveredAt: '2026-11-05T10:00:00Z' });
+    assert.deepStrictEqual(L.sync(old, ctx()), { entries: [], reviews: [], facts: L.sync(old, ctx()).facts });
+  });
+
+  await test('س6 without fee columns: expected COD − received counts as shipping costs', () => {
+    const st = R.planSettlement({ ref: 'X', day: '2027-01-15', wallet: 'vodafone_cash', received: 800, expectedCod: 870 });
+    assert.deepStrictEqual(st.map(lineSet), [['Cr courier_receivable 800', 'Dr vodafone_cash 800'], ['Cr courier_receivable 70', 'Dr shipping_costs 70']]);
+    assert.throws(() => R.planSettlement({ ref: '', day: '2027-01-15', received: 1 }), /رقم التحويل/);
+    assert.throws(() => R.planSettlement({ ref: 'Y', day: '2027-01-15', received: 1 }), /المحفظة/);
+  });
+
+  await test('س8–س12: expenses, suppliers, transfers, card, partners, profit share', () => {
+    const L = new MiniLedger();
+    const sup = '11111111-1111-4111-8111-111111111111';
+    const capA = '22222222-2222-4222-8222-222222222222';
+    const capB = '33333333-3333-4333-8333-333333333333';
+    const drawA = '44444444-4444-4444-8444-444444444444';
+    L.post(R.expenseDraft({ day: '2027-01-02', category: 'rent', amount: 3000, paidFrom: 'cash', key: 'test:x1' }));
+    L.post(R.expenseDraft({ day: '2027-01-02', category: 'materials', amount: 1000, paidFrom: 'card_payable', key: 'test:x2' }));
+    L.post(R.supplierPurchaseDraft({ day: '2027-01-03', supplierAccountId: sup, amount: 2000, category: 'tailoring', key: 'test:x3' }));
+    L.post(R.supplierPaymentDraft({ day: '2027-01-04', supplierAccountId: sup, wallet: 'bank', amount: 1500, key: 'test:x4' }));
+    L.post(R.transferDraft({ day: '2027-01-05', from: 'vodafone_cash', to: 'bank', amount: 500, fee: 5, key: 'test:x5' }));
+    L.post(R.cardPaymentDraft({ day: '2027-01-06', wallet: 'bank', amount: 1000, key: 'test:x6' }));
+    L.post(R.partnerDraft({ day: '2027-01-01', kind: 'capital', accountId: capA, wallet: 'bank', amount: 10000, key: 'test:x7' }));
+    L.post(R.partnerDraft({ day: '2027-01-07', kind: 'drawing', accountId: drawA, wallet: 'cash', amount: 700, key: 'test:x8' }));
+    eq(L.bal('rent'), 3000); eq(L.bal('inventory'), 3000); eq(L.credit(sup), 500); eq(L.bal('card_payable'), 0);
+    eq(L.bal('vodafone_cash'), -505); eq(L.bal('other_expenses'), 5); eq(L.credit(capA), 10000); eq(L.bal(drawA), 700);
+    eq(L.bal('bank'), 10000 + 500 - 1500 - 1000);
+    const ps = R.profitShareDraft({ day: '2027-12-31', year: 2027, profit: '1000.01', partners: [{ capitalAccountId: capA, share: 60 }, { capitalAccountId: capB, share: 40 }] });
+    assert.deepStrictEqual(lineSet(ps), [`Cr ${capA} 600.01`, `Cr ${capB} 400`, 'Dr retained_earnings 1000.01']);
+    assert.throws(() => R.profitShareDraft({ day: '2027-12-31', year: 2027, profit: 10, partners: [{ capitalAccountId: capA, share: 50 }] }), /100%/);
+    assert.throws(() => R.expenseDraft({ day: '2027-01-02', category: 'nope', amount: 1, paidFrom: 'cash' }), /نوع المصروف/);
+    assert.throws(() => R.transferDraft({ day: '2027-01-02', from: 'bank', to: 'bank', amount: 1 }), /مختلفين/);
+  });
+
+  await test('س11: Meta ads per day on the card; non-EGP → review; a changed day → reverse + repost', () => {
+    const parseAmount = (v) => { const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+    const table = [['Day', 'Campaign name', 'Amount spent (EGP)'], ['2027-01-03', 'A', '100.50'], ['2027-01-03', 'B', '49.50'], ['04/01/2027', 'A', '80'], ['', 'Total', '230']];
+    const parsed = R.parseMetaSpend(table, parseAmount);
+    assert.deepStrictEqual([parsed.currency, parsed.days], ['EGP', [{ day: '2027-01-03', amount: '150.00' }, { day: '2027-01-04', amount: '80.00' }]]);
+    const base = { booksStart: '2027-01-01', today: '2027-01-10' };
+    let plan = R.planMetaSpend(parsed.days, { ...base, currency: parsed.currency });
+    assert.deepStrictEqual(plan.post.map(lineSet), [['Cr card_payable 150', 'Dr ads_meta 150'], ['Cr card_payable 80', 'Dr ads_meta 80']]);
+    assert.strictEqual(plan.post[0].idempotencyKey, 'meta:2027-01-03:150.00');
+    const L = new MiniLedger();
+    const ids = L.postAll(plan.post);
+    const recorded = new Map([['2027-01-03', { id: ids[0], amount: '150' }], ['2027-01-04', { id: ids[1], amount: '80' }]]);
+    plan = R.planMetaSpend([{ day: '2027-01-03', amount: '150.00' }, { day: '2027-01-04', amount: '95.00' }], { ...base, recorded });
+    assert.deepStrictEqual([plan.reverse.map((r) => r.id), plan.post.map((p) => p.idempotencyKey)], [[ids[1]], ['meta:2027-01-04:95.00']]);
+    plan.reverse.forEach((r) => L.reverse(r.id)); L.postAll(plan.post);
+    eq(L.bal('ads_meta'), 245);
+    const usd = R.planMetaSpend(parsed.days, { ...base, currency: 'USD' });
+    assert.deepStrictEqual([usd.post.length, usd.reviews[0].reason], [0, 'ملف الإعلانات مش بالجنيه المصري']);
+    assert.strictEqual(R.parseMetaSpend([['Day', 'Amount spent', 'Currency'], ['2027-01-03', '5', 'USD'], ['2027-01-04', '5', 'EGP']], parseAmount).currency, 'MIXED');
+    const closed = R.planMetaSpend([{ day: '2027-01-03', amount: '1' }], { ...base, closedThrough: '2027-01-31' });
+    assert.deepStrictEqual([closed.post.length, closed.reviews[0].reason], [0, 'الشهر مقفول']);
+  });
+
+  await test('س16: stock count — shortage and surplus against the books', () => {
+    assert.deepStrictEqual(lineSet(R.stockCountDraft({ day: '2027-03-31', counted: 900, bookBalance: 1000 })), ['Cr inventory 100', 'Dr inventory_adjustment 100']);
+    assert.deepStrictEqual(lineSet(R.stockCountDraft({ day: '2027-03-31', counted: 1050, bookBalance: 1000 })), ['Cr inventory_adjustment 50', 'Dr inventory 50']);
+    assert.strictEqual(R.stockCountDraft({ day: '2027-03-31', counted: 1000, bookBalance: 1000 }), null);
+  });
+
+  await test('س14: opening lines — assets debit, liabilities credit, negatives flip sides', () => {
+    const sup = '11111111-1111-4111-8111-111111111111';
+    const lines = R.openingLines({ cash: 100, vodafone_cash: 0, bank: 5000, courier: -195, inventory: 1280, card: 900, suppliers: [{ accountId: sup, amount: 300 }] });
+    assert.deepStrictEqual(lines.map((l) => `${l.debit !== '0' ? 'Dr' : 'Cr'} ${l.account.key || l.account.id} ${l.debit !== '0' ? l.debit : l.credit}`),
+      ['Dr cash 100', 'Dr bank 5000', 'Cr courier_receivable 195', 'Dr inventory 1280', 'Cr card_payable 900', `Cr ${sup} 300`]);
+  });
+};
+
+module.exports.MiniLedger = MiniLedger;

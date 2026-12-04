@@ -52,10 +52,11 @@ module.exports = async function accountingTests(test) {
   });
 
   await test('posting keys in the app match the default chart in the migration', () => {
-    const sql = fs.readFileSync(path.join(ROOT, 'supabase/migrations/20261204000002_chart_of_accounts.sql'), 'utf8');
+    const sql = ['20261204000002_chart_of_accounts.sql', '20261206000009_satr_rules.sql']
+      .map((f) => fs.readFileSync(path.join(ROOT, 'supabase/migrations', f), 'utf8')).join('\n');
     const keys = [...sql.matchAll(/\('\d{4}',\s*'([a-z_]+)'/g)].map((m) => m[1]);
     assert.deepStrictEqual([...keys].sort(), [...E.MAPPING_KEYS].sort());
-    assert.strictEqual(E.MAPPING_KEYS.length, 31);
+    assert.strictEqual(E.MAPPING_KEYS.length, 35);
   });
 
   const goodDraft = () => ({
@@ -460,7 +461,7 @@ module.exports = async function accountingTests(test) {
       const st = shopA.status();
       assert.ok(st.signedIn && st.state === 'ok' && st.shopName === 'ستر' && st.orgId);
       const accounts = await shopA.client.selectAll('accounts', `org_id=eq.${st.orgId}`);
-      assert.strictEqual(accounts.length, 31);
+      assert.strictEqual(accounts.length, 35);
       assert.strictEqual(await shopA.ensureShop(), st.orgId, 'signing in again keeps the same shop');
     });
 

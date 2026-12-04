@@ -839,6 +839,7 @@ const rawOrder = (over = {}) => ({
     assert.ok(!/tagsRemove|orderUpdate/.test(src), 'no tagsRemove / orderUpdate (which would overwrite tags)');
   });
 
+  await require('./rules-tests')(test);
   await require('./accounting-tests')(test);
 
   // ---- Database (supabase/migrations on an in-memory Postgres via PGlite; never a real project) ----

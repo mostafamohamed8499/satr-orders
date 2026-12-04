@@ -14,6 +14,8 @@ const MAPPING_KEYS = Object.freeze([
   'sales_revenue', 'shipping_income', 'sales_discounts', 'sales_returns',
   'cogs', 'shipping_costs', 'cod_fees', 'payment_fees',
   'ads_meta', 'ads_google', 'ads_tiktok', 'software', 'salaries', 'packaging', 'other_expenses', 'rounding_diff',
+  // Added for Satr (migration 009, docs/ACCOUNTING_RULES.md §1).
+  'vodafone_cash', 'forfeited_deposits', 'inventory_adjustment', 'rent',
 ]);
 const ACCOUNT_TYPES = Object.freeze(['asset', 'liability', 'equity', 'revenue', 'expense']);
 

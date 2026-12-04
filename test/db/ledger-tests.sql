@@ -46,9 +46,9 @@ begin
     (5, 'create_organization is idempotent (one shop per user)', 'u1', 'true', null,
       $s$ select public.create_organization('again') = current_setting('t.org1')::uuid
            and (select count(*) from public.organizations) = 1 $s$),
-    (6, 'new shop: 31 accounts, 31 mappings, counter at 1, u1 is owner', 'admin', 'true', null,
-      $s$ select (select count(*) from public.accounts where org_id = current_setting('t.org1')::uuid) = 31
-           and (select count(*) from public.account_mappings where org_id = current_setting('t.org1')::uuid) = 31
+    (6, 'new shop: 35 accounts, 35 mappings, counter at 1, u1 is owner', 'admin', 'true', null,
+      $s$ select (select count(*) from public.accounts where org_id = current_setting('t.org1')::uuid) = 35
+           and (select count(*) from public.account_mappings where org_id = current_setting('t.org1')::uuid) = 35
            and (select next_entry_no from public.org_counters where org_id = current_setting('t.org1')::uuid) = 1
            and (select role from public.memberships where org_id = current_setting('t.org1')::uuid
                  and user_id = '00000000-0000-4000-8000-0000000000a1') = 'owner' $s$),
@@ -213,7 +213,7 @@ begin
          and (select count(*) from public.journal_entries) = 0
          and (select count(*) from public.journal_lines) = 0
          and (select count(*) from public.fiscal_periods where org_id = current_setting('t.org1')::uuid) = 0
-         and (select count(*) from public.accounts where org_id = current_setting('t.org2')::uuid) = 31 $s$),
+         and (select count(*) from public.accounts where org_id = current_setting('t.org2')::uuid) = 35 $s$),
     (44, 'u2 cannot post into shop 1', 'u2', '42501', null, $s$
       select public.post_journal_entry(current_setting('t.org1')::uuid, jsonb_build_object('entry_date', current_setting('t.cur')),
         '[{"account_key":"cash","debit":5},{"account_key":"sales_revenue","credit":5}]') $s$),
@@ -314,7 +314,44 @@ begin
     (69, 'anon can ping (keep-awake)', 'anon', 'true', null,
       $s$ select (public.app_ping() ->> 'ok')::boolean $s$),
     (70, 'anon cannot read shops', 'anon', '42501', null,
-      $s$ select count(*) from public.organizations $s$)
+      $s$ select count(*) from public.organizations $s$),
+
+    -- ─── Satr rules (migration 009) ──────────────────────────────────────────
+    (71, 'new shop has the Satr accounts mapped: vodafone_cash, forfeited_deposits, inventory_adjustment, rent', 'u1', 'true', null, $s$
+      select count(*) = 4 from public.account_mappings m join public.accounts a on a.id = m.account_id
+      where m.org_id = current_setting('t.org1')::uuid
+        and (m.key, a.code) in (('vodafone_cash', '1121'), ('forfeited_deposits', '4400'), ('inventory_adjustment', '5150'), ('rent', '6500')) $s$),
+    (72, 'u1 creates a partner and a supplier', 'u1', 'true', null, $s$
+      select public.create_partner(current_setting('t.org1')::uuid, 'مصطفى', 60) is not null
+         and public.create_supplier(current_setting('t.org1')::uuid, 'الورشة') is not null $s$),
+    (73, 'partner: capital 3101 + drawings 3301 (debit); supplier: 2101 liability', 'u1', 'true', null, $s$
+      select (select a.code from public.partners x join public.accounts a on a.id = x.capital_account_id where x.name = 'مصطفى') = '3101'
+         and (select a.code || a.normal_balance from public.partners x join public.accounts a on a.id = x.drawings_account_id where x.name = 'مصطفى') = '3301debit'
+         and (select a.code || a.type from public.suppliers x join public.accounts a on a.id = x.account_id where x.name = 'الورشة') = '2101liability' $s$),
+    (74, 'u2 cannot create a partner in shop 1', 'u2', '42501', null,
+      $s$ select public.create_partner(current_setting('t.org1')::uuid, 'x', 0) $s$),
+    (75, 'u1 saves a product cost', 'u1', 'true', null, $s$
+      with i as (insert into public.product_costs (org_id, variant_ref, title, cost) values (current_setting('t.org1')::uuid, 'v1', 'خمار', 250) returning 1)
+      select count(*) = 1 from i $s$),
+    (76, 'u2 cannot write product costs of shop 1', 'u2', '42501', null, $s$
+      insert into public.product_costs (org_id, variant_ref, cost) values (current_setting('t.org1')::uuid, 'v2', 1) $s$),
+    (77, 'u2 sees no partners, suppliers or costs of shop 1', 'u2', 'true', null, $s$
+      select (select count(*) from public.partners) = 0 and (select count(*) from public.suppliers) = 0
+         and (select count(*) from public.product_costs) = 0 and (select count(*) from public.recurring_expenses) = 0 $s$),
+    (78, 'u1 posts an order deposit with order_ref', 'u1', 'true', null, $s$
+      select public.post_journal_entry(current_setting('t.org1')::uuid,
+               jsonb_build_object('entry_date', current_setting('t.cur'), 'source_type', 'order_deposit', 'idempotency_key', 'order:o77:deposit:5'),
+               '[{"account_key":"vodafone_cash","debit":5,"order_ref":"o77"},{"account_key":"customer_deposits","credit":5,"order_ref":"o77"}]') is not null $s$),
+    (79, 'order_ledger returns an order''s lines with their keys and mapping keys', 'u1', 'true', null, $s$
+      select array_agg(l.account_key || ':' || l.idempotency_key order by l.account_key) = '{customer_deposits:order:o77:deposit:5,vodafone_cash:order:o77:deposit:5}'
+      from public.order_ledger(current_setting('t.org1')::uuid, array['o77']) l $s$),
+    (80, 'u2 cannot read shop 1 order ledger', 'u2', '42501', null,
+      $s$ select * from public.order_ledger(current_setting('t.org1')::uuid, array['o77']) $s$),
+    (81, 'u2 cannot read shop 1 cash flow or product profit', 'u2', '42501', null,
+      $s$ select * from public.report_cash_flow(current_setting('t.org1')::uuid, null, current_date) $s$),
+    (82, 'a recurring expense needs a known category', 'u1', '23514', null, $s$
+      insert into public.recurring_expenses (org_id, name, category, amount, paid_from, start_month)
+      values (current_setting('t.org1')::uuid, 'x', 'nope', 1, 'cash', date_trunc('month', current_date)) $s$)
     ) as t(k, name, who, expect, msg, sql)
     order by k
   loop
