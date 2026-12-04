@@ -10,13 +10,15 @@
 const { money, ZERO } = require('./money');
 
 const FORMAT = 'satr-accounting-backup';
-const VERSION = 1;
+const VERSION = 2; // 2 adds partners, suppliers, product_costs, recurring_expenses
+const VERSIONS = [1, 2];
 const FILE_RE = /^satr-backup-(\d{4}-\d{2}-\d{2})\.json$/;
 const KEEP_DAYS = 30;
 
 const fileNameFor = (day) => `satr-backup-${day}.json`;
 
-/** tables: { organization, accounts, account_mappings, journal_entries, journal_lines, fiscal_periods, fiscal_period_events } */
+/** tables: { organization, accounts, account_mappings, journal_entries, journal_lines, fiscal_periods, fiscal_period_events,
+ *           partners, suppliers, product_costs, recurring_expenses } */
 function makeBackup(tables, createdAt = new Date()) {
   const t = tables;
   return {
@@ -35,6 +37,10 @@ function makeBackup(tables, createdAt = new Date()) {
     journal_lines: t.journal_lines,
     fiscal_periods: t.fiscal_periods,
     fiscal_period_events: t.fiscal_period_events,
+    partners: t.partners || [],
+    suppliers: t.suppliers || [],
+    product_costs: t.product_costs || [],
+    recurring_expenses: t.recurring_expenses || [],
   };
 }
 
@@ -42,13 +48,20 @@ function makeBackup(tables, createdAt = new Date()) {
 function checkBackup(b) {
   const errors = [];
   if (!b || typeof b !== 'object' || b.format !== FORMAT) return { ok: false, errors: ['not a Satr accounting backup'] };
-  if (b.version !== VERSION) errors.push(`unsupported backup version ${b.version}`);
+  if (!VERSIONS.includes(b.version)) errors.push(`unsupported backup version ${b.version}`);
   for (const k of ['accounts', 'account_mappings', 'journal_entries', 'journal_lines', 'fiscal_periods']) {
     if (!Array.isArray(b[k])) errors.push(`missing ${k}`);
+  }
+  for (const k of ['partners', 'suppliers', 'product_costs', 'recurring_expenses']) {
+    if (b[k] != null && !Array.isArray(b[k])) errors.push(`bad ${k}`);
   }
   if (errors.length) return { ok: false, errors };
 
   const accountIds = new Set(b.accounts.map((a) => a.id));
+  for (const p of b.partners || []) {
+    if (!accountIds.has(p.capital_account_id) || !accountIds.has(p.drawings_account_id)) errors.push(`partner ${p.name}: unknown account`);
+  }
+  for (const x of b.suppliers || []) if (!accountIds.has(x.account_id)) errors.push(`supplier ${x.name}: unknown account`);
   const linesByEntry = new Map();
   for (const l of b.journal_lines) {
     if (!accountIds.has(l.account_id)) errors.push(`line ${l.id}: unknown account`);
@@ -83,6 +96,10 @@ function checkBackup(b) {
       totalDebit: totalDebit.toString(),
       totalCredit: totalCredit.toString(),
       closedThrough: b.fiscal_periods.filter((p) => p.status === 'closed').map((p) => p.end_date).sort().pop() || null,
+      partners: (b.partners || []).length,
+      suppliers: (b.suppliers || []).length,
+      productCosts: (b.product_costs || []).length,
+      recurring: (b.recurring_expenses || []).length,
     },
   };
 }
@@ -110,6 +127,10 @@ const reversalReason = (desc) => {
  *   { op: 'post', id, entry, lines }              post_journal_entry, with an idempotency key
  *   { op: 'reverse', id, reversesId, date, reason }
  *   { op: 'close', month }                        close_period, oldest first
+ *   { op: 'partner', row, capitalCode, drawingsCode }   link_partner to the restored accounts
+ *   { op: 'supplier', row, accountCode }          link_supplier
+ *   { op: 'cost', row }                           a product cost
+ *   { op: 'recurring', row, paidFromCode }        a recurring expense (new id; see below)
  * target: { accounts: [{ code, name_ar, name_en, is_active, is_system }], mappings: [{ key, code }] } of the new shop.
  */
 function buildRestorePlan(b, target) {
@@ -185,7 +206,41 @@ function buildRestorePlan(b, target) {
   for (const p of [...b.fiscal_periods].filter((x) => x.status === 'closed').sort((x, y) => (x.start_date < y.start_date ? -1 : 1))) {
     steps.push({ op: 'close', month: p.start_date });
   }
+
+  // Satr lists (backup version 2). Last, so the ledger is whole even if these stop part way.
+  for (const p of b.partners || []) {
+    steps.push({ op: 'partner', row: { name: p.name, share: String(p.share), is_active: p.is_active !== false }, capitalCode: codeById.get(p.capital_account_id), drawingsCode: codeById.get(p.drawings_account_id) });
+  }
+  for (const x of b.suppliers || []) {
+    steps.push({ op: 'supplier', row: { name: x.name, is_active: x.is_active !== false }, accountCode: codeById.get(x.account_id) });
+  }
+  for (const c of b.product_costs || []) {
+    steps.push({ op: 'cost', row: { variant_ref: c.variant_ref, title: c.title || '', cost: money(c.cost).toString() } });
+  }
+  // A recurring expense gets a new id in the new shop, and its posted months are keyed
+  // recurring:<old id>:<month>. So it starts after the last month already in the ledger,
+  // or the next sync would post those months again.
+  const postedThrough = new Map();
+  for (const e of b.journal_entries) {
+    const m = /^recurring:([^:]+):(\d{4}-\d{2})$/.exec(e.idempotency_key || '');
+    if (m && (postedThrough.get(m[1]) || '') < m[2]) postedThrough.set(m[1], m[2]);
+  }
+  for (const r of b.recurring_expenses || []) {
+    const start = String(r.start_month).slice(0, 7);
+    const last = postedThrough.get(r.id);
+    const next = last ? nextMonth(last) : start;
+    steps.push({
+      op: 'recurring',
+      row: { name: r.name, category: r.category, amount: money(r.amount).toString(), paid_from: r.paid_from, day_of_month: r.day_of_month, start_month: `${next > start ? next : start}-01`, is_active: r.is_active !== false },
+      paidFromCode: codeById.get(r.paid_from) || null,
+    });
+  }
   return steps;
+}
+
+function nextMonth(ym) {
+  const [y, m] = ym.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
 }
 
 /**

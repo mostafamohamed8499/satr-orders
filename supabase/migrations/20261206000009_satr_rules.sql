@@ -173,6 +173,58 @@ begin
 end;
 $$;
 
+-- Restore only: link a partner / supplier to accounts the restore already created with their
+-- original codes (create_partner / create_supplier would pick the next free codes instead).
+create function public.link_partner(p_org uuid, p_name text, p_share numeric, p_capital_account uuid, p_drawings_account uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_name text := trim(coalesce(p_name, ''));
+  v_id uuid;
+begin
+  perform private.assert_can_write(p_org, array['owner', 'accountant']);
+  if v_name = '' then raise exception 'partner name is required' using errcode = '22023'; end if;
+  if not exists (select 1 from public.accounts where org_id = p_org and id = p_capital_account and type = 'equity' and normal_balance = 'credit')
+     or not exists (select 1 from public.accounts where org_id = p_org and id = p_drawings_account and type = 'equity' and normal_balance = 'debit') then
+    raise exception 'partner accounts must be an equity credit (capital) and an equity debit (drawings) account of this shop' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.partners where org_id = p_org
+             and (capital_account_id in (p_capital_account, p_drawings_account) or drawings_account_id in (p_capital_account, p_drawings_account))) then
+    raise exception 'these accounts already belong to a partner' using errcode = '23505';
+  end if;
+  insert into public.partners (org_id, name, share, capital_account_id, drawings_account_id)
+  values (p_org, v_name, coalesce(p_share, 0), p_capital_account, p_drawings_account)
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create function public.link_supplier(p_org uuid, p_name text, p_account uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_name text := trim(coalesce(p_name, ''));
+  v_id uuid;
+begin
+  perform private.assert_can_write(p_org, array['owner', 'accountant']);
+  if v_name = '' then raise exception 'supplier name is required' using errcode = '22023'; end if;
+  if not exists (select 1 from public.accounts where org_id = p_org and id = p_account and type = 'liability' and not is_system) then
+    raise exception 'a supplier account must be a non-system liability account of this shop' using errcode = '22023';
+  end if;
+  if exists (select 1 from public.suppliers where org_id = p_org and account_id = p_account) then
+    raise exception 'this account already belongs to a supplier' using errcode = '23505';
+  end if;
+  insert into public.suppliers (org_id, name, account_id) values (p_org, v_name, p_account) returning id into v_id;
+  return v_id;
+end;
+$$;
+
 -- ─── 3. Product costs and recurring expenses ─────────────────────────────────
 
 create table public.product_costs (
@@ -386,6 +438,8 @@ revoke all on function private.next_account_code(uuid, int, int) from public, an
 
 revoke all on function public.create_partner(uuid, text, numeric) from public, anon;
 revoke all on function public.create_supplier(uuid, text) from public, anon;
+revoke all on function public.link_partner(uuid, text, numeric, uuid, uuid) from public, anon;
+revoke all on function public.link_supplier(uuid, text, uuid) from public, anon;
 revoke all on function public.order_ledger(uuid, text[]) from public, anon;
 revoke all on function public.report_monthly_activity(uuid, date, date) from public, anon;
 revoke all on function public.report_cash_flow(uuid, date, date) from public, anon;
@@ -393,6 +447,8 @@ revoke all on function public.report_product_profit(uuid, date, date) from publi
 revoke all on function public.report_ads_vs_sales(uuid, date, date) from public, anon;
 grant execute on function public.create_partner(uuid, text, numeric) to authenticated, service_role;
 grant execute on function public.create_supplier(uuid, text) to authenticated, service_role;
+grant execute on function public.link_partner(uuid, text, numeric, uuid, uuid) to authenticated, service_role;
+grant execute on function public.link_supplier(uuid, text, uuid) to authenticated, service_role;
 grant execute on function public.order_ledger(uuid, text[]) to authenticated, service_role;
 grant execute on function public.report_monthly_activity(uuid, date, date) to authenticated, service_role;
 grant execute on function public.report_cash_flow(uuid, date, date) to authenticated, service_role;

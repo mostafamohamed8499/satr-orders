@@ -351,7 +351,26 @@ begin
       $s$ select * from public.report_cash_flow(current_setting('t.org1')::uuid, null, current_date) $s$),
     (82, 'a recurring expense needs a known category', 'u1', '23514', null, $s$
       insert into public.recurring_expenses (org_id, name, category, amount, paid_from, start_month)
-      values (current_setting('t.org1')::uuid, 'x', 'nope', 1, 'cash', date_trunc('month', current_date)) $s$)
+      values (current_setting('t.org1')::uuid, 'x', 'nope', 1, 'cash', date_trunc('month', current_date)) $s$),
+    (83, 'link_partner refuses accounts that already belong to a partner', 'u1', '23505', null, $s$
+      select public.link_partner(current_setting('t.org1')::uuid, 'نسخة', 0, x.capital_account_id, x.drawings_account_id)
+      from public.partners x where x.name = 'مصطفى' $s$),
+    (84, 'link_partner refuses a capital account that is not equity credit', 'u1', '22023', null, $s$
+      select public.link_partner(current_setting('t.org1')::uuid, 'غلط',  0,
+        (select id from public.accounts where org_id = current_setting('t.org1')::uuid and code = '1110'),
+        (select id from public.accounts where org_id = current_setting('t.org1')::uuid and code = '3301')) $s$),
+    (85, 'link_partner links two new accounts with the original codes', 'u1', 'true', null, $s$
+      with c as (insert into public.accounts (org_id, code, name_ar, name_en, type, normal_balance)
+                 values (current_setting('t.org1')::uuid, '3105', 'رأس مال - س', 'Capital - S', 'equity', 'credit') returning id),
+           d as (insert into public.accounts (org_id, code, name_ar, name_en, type, normal_balance)
+                 values (current_setting('t.org1')::uuid, '3305', 'مسحوبات - س', 'Drawings - S', 'equity', 'debit') returning id)
+      select public.link_partner(current_setting('t.org1')::uuid, 'س', 10, (select id from c), (select id from d)) is not null $s$),
+    (86, 'link_supplier refuses a system account', 'u1', '22023', null, $s$
+      select public.link_supplier(current_setting('t.org1')::uuid, 'x',
+        (select id from public.accounts where org_id = current_setting('t.org1')::uuid and is_system and type = 'liability' limit 1)) $s$),
+    (87, 'u2 cannot link a supplier in shop 1', 'u2', '42501', null, $s$
+      select public.link_supplier(current_setting('t.org1')::uuid, 'x',
+        (select account_id from public.suppliers where name = 'الورشة')) $s$)
     ) as t(k, name, who, expect, msg, sql)
     order by k
   loop

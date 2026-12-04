@@ -197,6 +197,12 @@ module.exports = async function accountingTests(test) {
     assert.match(B.checkBackup(b3).errors.join(), /unknown account/);
     const b4 = base(); b4.version = 9;
     assert.match(B.checkBackup(b4).errors.join(), /version/);
+    // A version-1 file (before the Satr lists) still checks and restores; lists must point at real accounts.
+    const v1 = base(); v1.version = 1; delete v1.partners; delete v1.suppliers; delete v1.product_costs; delete v1.recurring_expenses;
+    assert.ok(B.checkBackup(v1).ok);
+    assert.ok(!B.buildRestorePlan(v1, { accounts: [], mappings: [] }).some((x) => ['partner', 'supplier', 'cost', 'recurring'].includes(x.op)));
+    const b5 = base(); b5.suppliers = [{ name: 'x', account_id: 'zz' }];
+    assert.match(B.checkBackup(b5).errors.join(), /supplier x: unknown account/);
   });
 
   await test('restore: a shop that has other entries is never restored into', () => {
@@ -442,6 +448,10 @@ module.exports = async function accountingTests(test) {
       entries: b.journal_entries.map((e) => [e.entry_no, e.entry_date, e.source_type, e.description, e.status, e.reverses_entry_id ? no.get(e.reverses_entry_id) : null].join('|')),
       lines: b.journal_lines.map((l) => [no.get(l.entry_id), l.line_no, code.get(l.account_id), money(l.debit), money(l.credit), l.description || ''].join('|')).sort(),
       closed: b.fiscal_periods.filter((p) => p.status === 'closed').map((p) => p.start_date).sort(),
+      partners: b.partners.map((p) => [p.name, Number(p.share), code.get(p.capital_account_id), code.get(p.drawings_account_id), p.is_active].join('|')).sort(),
+      suppliers: b.suppliers.map((x) => [x.name, code.get(x.account_id), x.is_active].join('|')).sort(),
+      costs: b.product_costs.map((x) => [x.variant_ref, x.title, money(x.cost)].join('|')).sort(),
+      recurring: b.recurring_expenses.map((r) => [r.name, r.category, money(r.amount), code.get(r.paid_from) || r.paid_from, r.day_of_month, r.is_active].join('|')).sort(),
     };
   };
 
@@ -486,8 +496,21 @@ module.exports = async function accountingTests(test) {
       assert.strictEqual(shopA.status().failed[0].label, 'متأخر');
       shopA.dismissFailed(shopA.status().failed[0].id);
       assert.strictEqual(shopA.status().failed.length, 0);
+      // Satr lists: partners (one stopped), a supplier, a product cost, recurring expenses
+      // (one paid by the supplier on credit) and the January posting of one of them.
+      await c.rpc('create_partner', { p_org: org, p_name: 'مصطفى', p_share: 60 });
+      const old = await c.rpc('create_partner', { p_org: org, p_name: 'شريك قديم', p_share: 0 });
+      await c.update('partners', `org_id=eq.${org}&id=eq.${old}`, { is_active: false });
+      const supId = await c.rpc('create_supplier', { p_org: org, p_name: 'الورشة' });
+      const [sup] = await c.selectAll('suppliers', `id=eq.${supId}`);
+      await c.insert('product_costs', { org_id: org, variant_ref: 'gid://shopify/ProductVariant/1', title: 'خمار', cost: '210.5' });
+      const [rent] = await c.insert('recurring_expenses', { org_id: org, name: 'إيجار', category: 'rent', amount: '4000', paid_from: 'bank', day_of_month: 1, start_month: '2026-01-01' });
+      await c.insert('recurring_expenses', { org_id: org, name: 'خياطة شهرية', category: 'tailoring', amount: '1500', paid_from: sup.account_id, day_of_month: 5, start_month: '2026-02-01' });
+      await shopA.postEntry({ entryDate: '2026-02-01', description: 'إيجار', sourceType: 'recurring_expense', idempotencyKey: `recurring:${rent.id}:2026-02`, lines: [{ account: { key: 'rent' }, debit: '4000' }, { account: { key: 'bank' }, credit: '4000' }] });
       expected = await snapshot(shopA);
-      assert.strictEqual(expected.entries.length, 5);
+      assert.strictEqual(expected.entries.length, 6);
+      assert.strictEqual(expected.partners.length, 2);
+      assert.strictEqual(expected.recurring.length, 2);
       assert.deepStrictEqual(expected.closed, ['2026-01-01']);
     });
 
@@ -501,19 +524,24 @@ module.exports = async function accountingTests(test) {
       assert.strictEqual(shopA.status().lastBackup, path.basename(backupFile).slice(12, 22));
       const b = JSON.parse(fs.readFileSync(backupFile, 'utf8'));
       assert.ok(B.checkBackup(b).ok);
-      assert.strictEqual(b.counts.entries, 5);
+      assert.strictEqual(b.counts.entries, 6);
+      assert.strictEqual(b.version, 2);
+      assert.strictEqual(B.checkBackup(b).summary.partners, 2);
       assert.ok(!JSON.stringify(b).includes(fake.anonKey) && !JSON.stringify(b).includes('tok-'), 'no keys or tokens in the backup');
     });
 
     await test('e2e: restore into a new empty shop gives the same ledger', async () => {
       const shopB = await signedIn('b');
       const p = shopB.prepareRestore(backupFile);
-      assert.strictEqual(p.summary.entries, 5);
+      assert.strictEqual(p.summary.entries, 6);
       const progress = [];
       const r = await shopB.runRestore(p.token, (x) => progress.push(x));
-      assert.strictEqual(r.entries, 5);
+      assert.strictEqual(r.entries, 6);
       assert.strictEqual(progress[progress.length - 1].step, r.steps);
       assert.deepStrictEqual(await snapshot(shopB), expected);
+      // The rent was posted for 2026-02 under its old id: the restored one starts in March.
+      const rec = await shopB.client.selectAll('recurring_expenses', `org_id=eq.${shopB.orgId()}&name=eq.${encodeURIComponent('إيجار')}`);
+      assert.strictEqual(String(rec[0].start_month).slice(0, 10), '2026-03-01');
       await assert.rejects(() => shopB.runRestore(p.token), /اختاري ملف النسخة تاني/, 'a token is used once');
     });
 
@@ -524,7 +552,7 @@ module.exports = async function accountingTests(test) {
       await assert.rejects(() => shopC.runRestore(p1.token), /مفيش إنترنت/);
       fake.net.failAfter = null;
       const partial = await snapshot(shopC);
-      assert.ok(partial.entries.length > 0 && partial.entries.length < 5, `stopped part way (${partial.entries.length})`);
+      assert.ok(partial.entries.length > 0 && partial.entries.length < 6, `stopped part way (${partial.entries.length})`);
       const p2 = shopC.prepareRestore(backupFile);
       await shopC.runRestore(p2.token);
       assert.deepStrictEqual(await snapshot(shopC), expected);

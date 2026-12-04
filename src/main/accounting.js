@@ -268,7 +268,7 @@ class Accounting extends EventEmitter {
   async exportAll() {
     const org = this.orgId();
     const q = `org_id=eq.${org}`;
-    const [orgs, accounts, mappings, entries, lines, periods, events] = await Promise.all([
+    const [orgs, accounts, mappings, entries, lines, periods, events, partners, suppliers, costs, recurring] = await Promise.all([
       this.client.selectAll('organizations', `id=eq.${org}`),
       this.client.selectAll('accounts', `${q}&order=code`),
       this.client.selectAll('account_mappings', `${q}&order=key`),
@@ -276,6 +276,10 @@ class Accounting extends EventEmitter {
       this.client.selectAll('journal_lines', `${q}&order=entry_id,line_no`),
       this.client.selectAll('fiscal_periods', `${q}&order=start_date`),
       this.client.selectAll('fiscal_period_events', `${q}&order=id`),
+      this.client.selectAll('partners', `${q}&order=created_at`),
+      this.client.selectAll('suppliers', `${q}&order=created_at`),
+      this.client.selectAll('product_costs', `${q}&order=variant_ref`),
+      this.client.selectAll('recurring_expenses', `${q}&order=created_at`),
     ]);
     return core.makeBackup({
       organization: orgs[0] || null,
@@ -285,6 +289,10 @@ class Accounting extends EventEmitter {
       journal_lines: lines,
       fiscal_periods: periods,
       fiscal_period_events: events,
+      partners,
+      suppliers,
+      product_costs: costs,
+      recurring_expenses: recurring,
     }, new Date(this.now()));
   }
 
@@ -335,12 +343,16 @@ class Accounting extends EventEmitter {
     this.emit('status', this.status());
     try {
       const q = `org_id=eq.${org}`;
-      const [accounts, mappings, existing, periods, orgRows] = await Promise.all([
+      const [accounts, mappings, existing, periods, orgRows, partners, suppliers, costs, recurring] = await Promise.all([
         c.selectAll('accounts', q),
         c.selectAll('account_mappings', q),
         c.selectAll('journal_entries', `${q}&order=entry_no`),
         c.selectAll('fiscal_periods', q),
         c.selectAll('organizations', `id=eq.${org}`),
+        c.selectAll('partners', q),
+        c.selectAll('suppliers', q),
+        c.selectAll('product_costs', q),
+        c.selectAll('recurring_expenses', q),
       ]);
       const match = core.matchExisting(b, existing);
       if (!match.ok) throw new Error(t('الحسابات على Supabase فيها قيود مش من النسخة دي، فمينفعش نسترجع فوقيها. الاسترجاع بيشتغل على محل فاضي بس.'));
@@ -386,6 +398,24 @@ class Accounting extends EventEmitter {
         } else if (s.op === 'close') {
           const end = new Date(Date.UTC(+s.month.slice(0, 4), +s.month.slice(5, 7), 0)).toISOString().slice(0, 10);
           if (end > closedThrough) await c.rpc('close_period', { p_org: org, p_month: s.month });
+        } else if (s.op === 'partner') {
+          // A restore run again after a cut skips what the first run already linked.
+          const cap = idByCode.get(s.capitalCode);
+          if (partners.some((p) => p.capital_account_id === cap)) continue;
+          const id = await c.rpc('link_partner', { p_org: org, p_name: s.row.name, p_share: s.row.share, p_capital_account: cap, p_drawings_account: idByCode.get(s.drawingsCode) });
+          if (!s.row.is_active) await c.update('partners', `${q}&id=eq.${id}`, { is_active: false });
+        } else if (s.op === 'supplier') {
+          const acc = idByCode.get(s.accountCode);
+          if (suppliers.some((x) => x.account_id === acc)) continue;
+          const id = await c.rpc('link_supplier', { p_org: org, p_name: s.row.name, p_account: acc });
+          if (!s.row.is_active) await c.update('suppliers', `${q}&id=eq.${id}`, { is_active: false });
+        } else if (s.op === 'cost') {
+          if (costs.some((x) => x.variant_ref === s.row.variant_ref)) continue;
+          await c.insert('product_costs', { ...s.row, org_id: org });
+        } else if (s.op === 'recurring') {
+          const row = { ...s.row, paid_from: s.paidFromCode ? idByCode.get(s.paidFromCode) : s.row.paid_from };
+          if (recurring.some((x) => x.name === row.name && x.category === row.category && core.money(x.amount).equals(row.amount) && x.day_of_month === row.day_of_month)) continue;
+          await c.insert('recurring_expenses', { ...row, org_id: org });
         }
       }
       this.pendingRestore = null;
