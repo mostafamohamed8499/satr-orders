@@ -244,7 +244,7 @@ class Books {
     if (!this.ready()) return t('الحسابات مش متوصّلة');
     const info = await this.info();
     if (!info.booksStart) return t('حدّد تاريخ بداية الدفاتر الأول');
-    if (!info.openingPosted) return t('الترحيل الأوتوماتيك هيبدأ بعد ما تسجّل الأرصدة الافتتاحية');
+    if (!info.openingPosted) return t('الترحيل الأوتوماتيك هيبدأ بعد ما تسجّلي الأرصدة الافتتاحية');
     return '';
   }
 
@@ -340,7 +340,7 @@ class Books {
         draft = tr(() => R.cardPaymentDraft({ day, wallet: p.wallet, amount: needAmount(p.amount), note: p.note, key }));
         break;
       case 'courierPayment':
-        if (!R.WALLETS.includes(p.wallet)) throw new Error(t('اختار المحفظة'));
+        if (!R.WALLETS.includes(p.wallet)) throw new Error(t('اختاري المحفظة'));
         draft = R.courierPaymentDraft({ day, wallet: p.wallet, amount: needAmount(p.amount), key, note: p.note });
         break;
       case 'partner':
@@ -385,7 +385,7 @@ class Books {
     let held = st.prepaid;
     const forfeit = entries.find((e) => e.idempotency_key === R.KEY.forfeit(o.legacyId) && e.status === 'posted');
     if (forfeit) {
-      if (String(forfeit.id).startsWith('queued:')) throw new Error(t('استنى لما الحسابات تتبعت الأول وبعدين جرّب تاني'));
+      if (String(forfeit.id).startsWith('queued:')) throw new Error(t('استني لما الحسابات تتبعت الأول وبعدين جرّبي تاني'));
       this.acct.enqueueReverse(forfeit.id, day, 'رجوع العربون للعميلة', `عكس مصادرة ${o.name}`);
       held = held.plus(forfeitAmount(forfeit, o.legacyId));
     }
@@ -402,7 +402,7 @@ class Books {
     const from = this.findOrder(fromId);
     const to = this.findOrder(toRef);
     if (!from || !to) throw new Error(t('الأوردر مش موجود'));
-    if (String(from.legacyId) === String(to.legacyId)) throw new Error(t('اختار الأوردر الجديد'));
+    if (String(from.legacyId) === String(to.legacyId)) throw new Error(t('اختاري الأوردر الجديد'));
     const st = (await this.ledgerFor([String(from.legacyId)])).get(String(from.legacyId)) || R.emptyState();
     if (!st.prepaid.gt(0)) throw new Error(t('مفيش عربون متسجّل للأوردر ده'));
     this.acct.enqueue({
@@ -457,15 +457,15 @@ class Books {
   async postOpening(v) {
     const day = needDay(v.booksStart);
     const info = await this.info(true);
-    if (info.openingPosted) throw new Error(t('الأرصدة الافتتاحية متسجّلة قبل كده. لو عايز تغيّرها اعكس قيدها الأول من «القيود».'));
+    if (info.openingPosted) throw new Error(t('الأرصدة الافتتاحية متسجّلة قبل كده. لو عايزة تغيّريها اعكسي قيدها الأول من «القيود».'));
     if (info.booksStart !== day) await this.setBooksStart(day);
     const lines = R.openingLines(v);
-    if (!lines.length) throw new Error(t('اكتب رصيد واحد على الأقل (مثلاً الخزينة أو البنك)'));
+    if (!lines.length) throw new Error(t('اكتبي رصيد واحد على الأقل (مثلاً الخزينة أو البنك)'));
     const deposits = (v.deposits || []).filter((d) => money(d.amount || 0).gt(0));
     for (const d of deposits) this.acct.enqueue(R.openingDepositDraft({ id: d.id, name: d.name, amount: money(d.amount).toString(), booksStart: day }), `عربون افتتاحي ${d.name}`);
     if (deposits.length) {
       const r = await this.acct.flush();
-      if (r.stoppedBy) throw new Error(t('مفيش اتصال. العرابين الافتتاحية محفوظة وهتتبعت لوحدها؛ سجّل الأرصدة تاني لما النت يرجع.'));
+      if (r.stoppedBy) throw new Error(t('مفيش اتصال. العرابين الافتتاحية محفوظة وهتتبعت لوحدها؛ سجّلي الأرصدة تاني لما النت يرجع.'));
     }
     const id = await this.acct.client.rpc('post_opening_balances', {
       p_org: this.org(), p_date: day,
@@ -483,7 +483,7 @@ class Books {
 
   async reopenMonth(month, reason) {
     if (!/^\d{4}-\d{2}$/.test(String(month))) throw new Error(t('الشهر غلط'));
-    if (!String(reason || '').trim()) throw new Error(t('اكتب سبب فتح الشهر'));
+    if (!String(reason || '').trim()) throw new Error(t('اكتبي سبب فتح الشهر'));
     await this.acct.client.rpc('reopen_period', { p_org: this.org(), p_month: `${month}-01`, p_reason: String(reason).trim() });
     return this.info(true);
   }
@@ -542,10 +542,10 @@ class Books {
 
   async listRecurring() { return this.acct.client.selectAll('recurring_expenses', `org_id=eq.${this.org()}&order=created_at`); }
   async saveRecurring(r) {
-    if (!R.EXPENSE_CATEGORIES[r.category]) throw new Error(t('اختار نوع المصروف'));
+    if (!R.EXPENSE_CATEGORIES[r.category]) throw new Error(t('اختاري نوع المصروف'));
     const day = Math.min(28, Math.max(1, Number(r.dayOfMonth) || 1));
     const row = { org_id: this.org(), name: String(r.name || '').trim(), category: r.category, amount: needAmount(r.amount), paid_from: r.paidFrom, day_of_month: day, start_month: `${String(r.startMonth || this.today()).slice(0, 7)}-01` };
-    if (!row.name) throw new Error(t('اكتب اسم المصروف'));
+    if (!row.name) throw new Error(t('اكتبي اسم المصروف'));
     if (r.id) await this.acct.client.update('recurring_expenses', `id=eq.${r.id}&org_id=eq.${this.org()}`, row);
     else await this.acct.client.insert('recurring_expenses', row);
     return this.listRecurring();
@@ -644,7 +644,7 @@ class Books {
       }
       case 'ads': return T.adsVsSalesTable(await c.rpc('report_ads_vs_sales', { p_org: org, p_from: from, p_to: to }));
       case 'gl': {
-        if (!opts.accountId) throw new Error(t('اختار الحساب'));
+        if (!opts.accountId) throw new Error(t('اختاري الحساب'));
         const acc = (await this.listAccounts()).find((a) => a.id === opts.accountId);
         return T.ledgerTable(await c.rpc('report_ledger', { p_org: org, p_account: opts.accountId, p_from: from, p_to: to, p_limit: 5000 }), acc ? `${acc.code} ${en ? acc.name_en : acc.name_ar}` : '');
       }

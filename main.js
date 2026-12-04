@@ -247,7 +247,7 @@ handle('orders:markDeposit', async (id, amount, wallet) => {
   // Which wallet the deposit arrived in (for the books): written before the tag, so the sync
   // that sees the tag already knows the wallet.
   if (wallet) {
-    if (!['cash', 'vodafone_cash', 'bank'].includes(wallet)) throw new Error(t('اختار المحفظة'));
+    if (!['cash', 'vodafone_cash', 'bank'].includes(wallet)) throw new Error(t('اختاري المحفظة'));
     await client.setOrderMetafields(id, { deposit_wallet: wallet });
   }
   await client.addTags(id, [`deposit-${clean}`]);
@@ -377,7 +377,7 @@ handle('reports:export', async (kind, from, to) => {
   try {
     fs.writeFileSync(outPath, await writeWorkbook([{ name: title, headers, rows, rtl: !I.isEn() }]));
   } catch (e) {
-    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.'));
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفليه أو اختاري اسم تاني وجرّبي تاني.'));
     throw e;
   }
   shell.showItemInFolder(outPath);
@@ -503,7 +503,7 @@ handle('bh:export', async (rows) => {
     } catch (e) {
       // Windows: EBUSY/EPERM when a file with that name is open in Excel.
       if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) {
-        throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.'));
+        throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفليه أو اختاري اسم تاني وجرّبي تاني.'));
       }
       throw e;
     }
@@ -750,7 +750,7 @@ handle('books:exportReport', async (kind, from, to, opts = {}) => {
   try {
     fs.writeFileSync(outPath, await writeWorkbook([sheet(ar, true), { ...sheet(en, false), name: `${en.title.slice(0, 27)} EN` }]));
   } catch (e) {
-    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.'));
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفليه أو اختاري اسم تاني وجرّبي تاني.'));
     throw e;
   }
   shell.showItemInFolder(outPath);

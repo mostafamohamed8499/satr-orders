@@ -335,7 +335,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
 
 /** س7: the deposit was given back (button «رجّعت العربون»). amount = what's held for the order. */
 function refundDraft({ id, name, amount, wallet, day }) {
-  if (!WALLETS.includes(wallet)) throw new Error('اختار المحفظة');
+  if (!WALLETS.includes(wallet)) throw new Error('اختاري المحفظة');
   return {
     entryDate: day,
     description: `رجوع عربون ${name}`,
@@ -356,7 +356,7 @@ function refundDraft({ id, name, amount, wallet, day }) {
 function planSettlement(p) {
   const ref = String(p.ref || '').trim();
   if (!ref) throw new Error('رقم التحويل مطلوب');
-  if (p.received && money(p.received).gt(0) && !WALLETS.includes(p.wallet)) throw new Error('اختار المحفظة اللي التحويل نزل عليها');
+  if (p.received && money(p.received).gt(0) && !WALLETS.includes(p.wallet)) throw new Error('اختاري المحفظة اللي التحويل نزل عليها');
   const received = num(p.received);
   let shipping = num(p.shippingFees).plus(num(p.returnFees));
   const cod = num(p.codFees);
@@ -413,9 +413,9 @@ const EXPENSE_CATEGORIES = Object.freeze({
 /** paidFrom: a wallet key, 'card_payable', or a supplier account id (on credit). */
 function expenseDraft({ day, category, amount, paidFrom, note, key, sourceType = 'expense' }) {
   const acct = EXPENSE_CATEGORIES[category];
-  if (!acct) throw new Error('اختار نوع المصروف');
+  if (!acct) throw new Error('اختاري نوع المصروف');
   if (!num(amount).gt(0)) throw new Error('المبلغ لازم يكون أكبر من صفر');
-  if (!paidFrom) throw new Error('اختار اتدفع منين');
+  if (!paidFrom) throw new Error('اختاري اتدفع منين');
   return {
     entryDate: day, description: note || category, sourceType, idempotencyKey: key,
     lines: [dr(acct, amount, { channel: category }), cr(paidFrom, amount)],
@@ -427,7 +427,7 @@ function supplierPurchaseDraft({ day, supplierAccountId, amount, category = 'mat
 }
 
 function supplierPaymentDraft({ day, supplierAccountId, wallet, amount, note, key }) {
-  if (!WALLETS.includes(wallet)) throw new Error('اختار المحفظة');
+  if (!WALLETS.includes(wallet)) throw new Error('اختاري المحفظة');
   return {
     entryDate: day, description: note || 'دفع لمورد', sourceType: 'supplier_payment', idempotencyKey: key,
     lines: [dr(supplierAccountId, amount), cr(wallet, amount)],
@@ -435,7 +435,7 @@ function supplierPaymentDraft({ day, supplierAccountId, wallet, amount, note, ke
 }
 
 function transferDraft({ day, from, to, amount, fee, note, key }) {
-  if (!WALLETS.includes(from) || !WALLETS.includes(to) || from === to) throw new Error('اختار محفظتين مختلفين');
+  if (!WALLETS.includes(from) || !WALLETS.includes(to) || from === to) throw new Error('اختاري محفظتين مختلفين');
   const f = num(fee);
   return {
     entryDate: day, description: note || 'تحويل بين المحافظ', sourceType: 'transfer', idempotencyKey: key,
@@ -444,7 +444,7 @@ function transferDraft({ day, from, to, amount, fee, note, key }) {
 }
 
 function cardPaymentDraft({ day, wallet, amount, note, key }) {
-  if (!WALLETS.includes(wallet)) throw new Error('اختار المحفظة');
+  if (!WALLETS.includes(wallet)) throw new Error('اختاري المحفظة');
   return {
     entryDate: day, description: note || 'سداد بطاقة الائتمان', sourceType: 'card_payment', idempotencyKey: key,
     lines: [dr('card_payable', amount), cr(wallet, amount)],
@@ -453,7 +453,7 @@ function cardPaymentDraft({ day, wallet, amount, note, key }) {
 
 /** kind: 'capital' (money in) or 'drawing' (money out). accountId: the partner's sub-account. */
 function partnerDraft({ day, kind, accountId, wallet, amount, note, key }) {
-  if (!WALLETS.includes(wallet)) throw new Error('اختار المحفظة');
+  if (!WALLETS.includes(wallet)) throw new Error('اختاري المحفظة');
   const lines = kind === 'capital' ? [dr(wallet, amount), cr(accountId, amount)] : [dr(accountId, amount), cr(wallet, amount)];
   return { entryDate: day, description: note || (kind === 'capital' ? 'رأس مال' : 'مسحوبات'), sourceType: kind === 'capital' ? 'partner_capital' : 'partner_drawing', idempotencyKey: key, lines };
 }

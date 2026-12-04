@@ -253,7 +253,7 @@ module.exports = async function booksTests(test) {
       const cash = (await books.listAccounts()).find((a) => a.code === '1110');
       const gl = await books.report('gl', '2026-10-01', '2026-11-30', { accountId: cash.id });
       assert.ok(gl.rows.length >= 3 && gl.subtitle.includes('1110'));
-      await assert.rejects(() => books.report('gl', null, '2026-11-30'), /اختار الحساب/);
+      await assert.rejects(() => books.report('gl', null, '2026-11-30'), /اختاري الحساب/);
       const [ar, en] = await books.reportBoth('bs', null, '2026-11-30');
       assert.deepStrictEqual([ar.title, en.title, en.headers], ['الميزانية', 'Balance sheet', ['Item', 'Amount']]);
       assert.ok(en.rows.some((r) => r[0] === '  Cash'), 'account names in English, indent kept');
