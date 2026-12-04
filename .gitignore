@@ -3,3 +3,4 @@ dist/
 test/out/
 build.log
 .DS_Store
+supabase/.temp/

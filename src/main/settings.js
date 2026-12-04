@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const { app, safeStorage } = require('electron');
 
-const SECRET_KEYS = ['clientSecret', 'adminToken', 'supabaseAnonKey', 'supabaseSession'];
+// The Supabase anon/publishable key is public by design (see src/shared/supabase-project.js), so it
+// is not one of these; a value saved encrypted by 1.8.0 is still read (see load()).
+const SECRET_KEYS = ['clientSecret', 'adminToken', 'supabaseSession'];
 // Set by the app itself, never from the Settings form (and never sent to the window).
 const INTERNAL_KEYS = ['supabaseSession', 'acctOrgId', 'acctShopName', 'acctLastBackup', 'acctLastPing'];
 const THEMES = ['system', 'light', 'dark'];
@@ -12,6 +14,7 @@ const LANGUAGES = ['ar', 'en'];
 const BLACK_HORSE_RATES = require('../shared/blackhorse-rates');
 const { toLatinDigits } = require('../shared/orders');
 const { t } = require('../shared/i18n');
+const SATR_SUPABASE = require('../shared/supabase-project');
 
 const DEFAULTS = {
   storeDomain: '0bhtzh-gk.myshopify.com',
@@ -36,9 +39,10 @@ const DEFAULTS = {
   // Editable in Settings; a governorate with no price falls back to defaultShipping.
   shippingRates: { ...BLACK_HORSE_RATES },
   shippingRatesEdited: false, // true once prices were changed in Settings on this device
-  // Accounting on Supabase (Phase 2). Only the project URL + anon key: RLS does the rest.
-  supabaseUrl: '',
-  supabaseAnonKey: '',
+  // Accounting on Supabase. Only the project URL + publishable key: RLS does the rest.
+  // Satr's own project is the default, so only email and password are typed in.
+  supabaseUrl: SATR_SUPABASE.url,
+  supabaseAnonKey: SATR_SUPABASE.anonKey,
   backupDir: '', // empty = Documents/Satr Backups
   supabaseSession: '', // JSON of the signed-in session, encrypted like the other secrets
   acctOrgId: '',
@@ -93,6 +97,10 @@ function load() {
   s.shippingRates = raw.shippingRatesEdited ? cleanRates(raw.shippingRates) : { ...DEFAULTS.shippingRates };
   s.shippingRatesEdited = !!raw.shippingRatesEdited;
   for (const k of SECRET_KEYS) s[k] = decrypt(raw[k]);
+  // 1.8.0 kept the anon key encrypted; it's plain now. Empty means the built-in project.
+  if (String(raw.supabaseAnonKey || '').startsWith('enc:')) s.supabaseAnonKey = decrypt(raw.supabaseAnonKey);
+  s.supabaseUrl = s.supabaseUrl || DEFAULTS.supabaseUrl;
+  s.supabaseAnonKey = s.supabaseAnonKey || DEFAULTS.supabaseAnonKey;
   cache = s;
   return s;
 }
@@ -108,7 +116,9 @@ function save(partial, { internal = false } = {}) {
       if (internal) next[k] = '';
       continue;
     }
-    if (k === 'supabaseUrl') { next[k] = String(v || '').trim().replace(/\/+$/, ''); continue; }
+    if (k === 'supabaseUrl') { next[k] = String(v || '').trim().replace(/\/+$/, '') || DEFAULTS.supabaseUrl; continue; }
+    // Empty key field from the UI means "keep the saved one", like a secret.
+    if (k === 'supabaseAnonKey') { if (String(v || '').trim()) next[k] = String(v).trim(); continue; }
     if (k === 'shippingRates') { next[k] = cleanRates(v); next.shippingRatesEdited = true; continue; }
     if (k === 'shippingRatesEdited') continue;
     if (k === 'theme') { if (THEMES.includes(v)) next.theme = v; continue; }

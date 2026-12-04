@@ -28,7 +28,7 @@ function renderAcct(st) {
 
   const s = state.settings || {};
   if (document.activeElement !== $('#sAcctUrl')) $('#sAcctUrl').value = s.supabaseUrl || '';
-  $('#sAcctKey').placeholder = s.supabaseAnonKeySet ? t('محفوظ — سيبيه فاضي') : 'eyJ… / sb_publishable_…';
+  $('#sAcctKey').placeholder = s.supabaseAnonKey ? t('محفوظ — سيبيه فاضي') : 'sb_publishable_…';
 
   $('#acctLogin').classList.toggle('hidden', !st.configured || st.signedIn);
   $('#acctUser').classList.toggle('hidden', !st.signedIn);

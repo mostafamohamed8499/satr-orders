@@ -346,6 +346,69 @@ module.exports = async function accountingTests(test) {
     assert.ok(!isTransient(new SupabaseError('db', '', { code: '22023' })) && !isTransient(new SupabaseError('http', '', { status: 404 })));
   });
 
+
+  console.log('\nAccounting: settings and keys');
+
+  await test('settings: Satr\'s project URL and publishable key are the defaults; the session stays encrypted', () => {
+    const dir = tmpDir('settings'); temps.push(dir);
+    const P = require('../src/shared/supabase-project');
+    const ePath = require.resolve('electron');
+    const sPath = require.resolve('../src/main/settings');
+    const before = require.cache[ePath];
+    require.cache[ePath] = { id: ePath, filename: ePath, loaded: true, exports: {
+      app: { getPath: () => dir },
+      safeStorage: { isEncryptionAvailable: () => true, encryptString: (v) => Buffer.from('X' + v), decryptString: (b) => b.toString().slice(1) },
+    } };
+    const fresh = () => { delete require.cache[sPath]; return require('../src/main/settings'); };
+    try {
+      let S = fresh();
+      assert.strictEqual(S.load().supabaseUrl, P.url);
+      assert.strictEqual(S.load().supabaseAnonKey, P.anonKey);
+      S.save({ supabaseUrl: '', supabaseAnonKey: '' });
+      S.saveInternal({ supabaseSession: '{"access_token":"t"}' });
+      S.save({ acctOrgId: 'from-the-form', supabaseSession: 'from-the-form' });
+      const file = path.join(dir, 'settings.json');
+      const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
+      assert.ok(disk.supabaseSession.startsWith('enc:'), 'session encrypted on disk');
+      assert.strictEqual(disk.supabaseAnonKey, P.anonKey);
+      assert.strictEqual(disk.supabaseUrl, P.url);
+      S = fresh();
+      assert.strictEqual(S.load().supabaseSession, '{"access_token":"t"}');
+      assert.strictEqual(S.load().acctOrgId, '', 'internal keys are not set from the form');
+      const pv = S.publicView();
+      assert.ok(!('supabaseSession' in pv) && !('supabaseSessionSet' in pv));
+      assert.strictEqual(pv.supabaseAnonKey, P.anonKey);
+      // 1.8.0 kept the key encrypted: still read.
+      fs.writeFileSync(file, JSON.stringify({ supabaseAnonKey: 'enc:' + Buffer.from('Xsb_publishable_old').toString('base64') }));
+      S = fresh();
+      assert.strictEqual(S.load().supabaseAnonKey, 'sb_publishable_old');
+      assert.strictEqual(S.load().supabaseUrl, P.url);
+    } finally {
+      if (before) require.cache[ePath] = before; else delete require.cache[ePath];
+      delete require.cache[sPath];
+    }
+  });
+
+  await test('no service-role or secret key anywhere in the repo (only the public URL + publishable key)', () => {
+    const { execFileSync } = require('child_process');
+    const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: ROOT, encoding: 'utf8' }).split('\n')
+      .filter((f) => f && !/^(node_modules|dist|test\/out)\//.test(f) && !/\.(png|ico|icns|xlsx|jpg|jpeg|gif|woff2?|ttf)$/i.test(f));
+    const bad = [];
+    for (const f of files) {
+      let txt;
+      try { txt = fs.readFileSync(path.join(ROOT, f), 'utf8'); } catch { continue; }
+      if (/sb_secret_[A-Za-z0-9_-]{8,}/.test(txt)) bad.push(`${f}: sb_secret_ key`);
+      for (const m of txt.matchAll(/eyJ[A-Za-z0-9_-]{10,}\.(eyJ[A-Za-z0-9_-]{10,})\.[A-Za-z0-9_-]{10,}/g)) {
+        let role = '';
+        try { role = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')).role; } catch { /* not a JWT */ }
+        if (role === 'service_role') bad.push(`${f}: service_role JWT`);
+      }
+    }
+    assert.deepStrictEqual(bad, []);
+    const P = require('../src/shared/supabase-project');
+    assert.match(P.anonKey, /^sb_publishable_/);
+  });
+
   // ---- End to end on PGlite ----
   console.log('\nAccounting: end to end (sign-in, offline, backup, restore) on PGlite');
   let fake = null;
@@ -520,6 +583,32 @@ module.exports = async function accountingTests(test) {
       await shopG.ping({ force: true });
       assert.strictEqual(shopG.status().state, 'signed_out');
       assert.throws(() => shopG.orgId(), /سجّلي دخول/);
+    });
+
+
+    await test('create-satr-user: makes a confirmed user who owns Satr\'s shop; the app then signs straight in', async () => {
+      const { createSatrUser } = require('../scripts/create-satr-user');
+      let keyCalls = 0;
+      const opts = { url: fake.url, anonKey: fake.anonKey, fetchImpl: fake.fetchImpl, serviceKey: () => { keyCalls++; return fake.serviceKey; } };
+      const r = await createSatrUser({ ...opts, email: ' Owner@Satr.test ', password: 'long-enough-pw' });
+      assert.ok(r.orgId && !r.existed);
+      assert.strictEqual(keyCalls, 1);
+      const { rows } = await fake.db.query("select m.role, o.name from public.memberships m join public.organizations o on o.id = m.org_id join auth.users u on u.id = m.user_id where u.email = 'owner@satr.test'");
+      assert.deepStrictEqual(rows, [{ role: 'owner', name: 'ستر' }]);
+      const app = mkAcct('owner');
+      await app.signIn('owner@satr.test', 'long-enough-pw');
+      assert.strictEqual(app.status().orgId, r.orgId, 'the app finds the same shop');
+      const again = await createSatrUser({ ...opts, email: 'owner@satr.test', password: 'long-enough-pw' });
+      assert.ok(again.existed && again.orgId === r.orgId, 'running it again changes nothing');
+      await assert.rejects(() => createSatrUser({ ...opts, email: 'owner@satr.test', password: 'another-password' }), /بباسورد تاني/);
+      await assert.rejects(() => createSatrUser({ ...opts, email: 'x@satr.test', password: 'long-enough-pw', serviceKey: () => 'wrong-key' }), /رفض إنشاء الحساب/);
+      keyCalls = 0;
+      await assert.rejects(() => createSatrUser({ ...opts, email: 'not-an-email', password: 'long-enough-pw' }), /الإيميل مش مظبوط/);
+      await assert.rejects(() => createSatrUser({ ...opts, email: 'y@satr.test', password: 'short' }), /8 حروف/);
+      assert.strictEqual(keyCalls, 0, 'the key is not fetched for bad input');
+      const src = fs.readFileSync(path.join(ROOT, 'scripts/create-satr-user.js'), 'utf8');
+      assert.ok(!/writeFile|appendFile/.test(src), 'the script writes no files');
+      assert.ok(/read -rs "PW1/.test(fs.readFileSync(path.join(ROOT, 'create-satr-user.command'), 'utf8')), 'password is read hidden');
     });
 
     await test('e2e: error messages tell what to do', () => {

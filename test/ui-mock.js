@@ -81,7 +81,7 @@
   // accounting (Supabase): ?acct=ok | paused | offline | signed_out | not_configured
   const acctMode = q.get('acct') || 'ok';
   settings.supabaseUrl = acctMode === 'not_configured' ? '' : 'https://jxuvjkqhlcxdzcjaufmy.supabase.co';
-  settings.supabaseAnonKeySet = acctMode !== 'not_configured';
+  settings.supabaseAnonKey = acctMode !== 'not_configured' ? 'sb_publishable_test' : '';
   const isEn = settings.language === 'en';
   const acctStatus = {
     configured: acctMode !== 'not_configured', signedIn: ['ok', 'offline', 'paused'].includes(acctMode), email: 'satr@example.com', shopName: 'ستر', orgId: 'x',

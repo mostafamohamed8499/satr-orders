@@ -9,6 +9,7 @@ const { freshDb } = require('./run-db-tests');
 const URL_BASE = 'https://abcdefghijklmnopqrst.supabase.co';
 const ANON_KEY = 'test-anon-key';
 const PASSWORD = 'test-password';
+const SERVICE_KEY = 'test-service-role-key';
 
 const ident = (s) => {
   if (!/^[a-z_][a-z0-9_]*$/.test(s)) throw new Error(`bad identifier ${s}`);
@@ -18,13 +19,15 @@ const ident = (s) => {
 async function startFakeSupabase() {
   const db = await freshDb();
   const net = { down: null, failAfter: null, calls: [] };
+  const passwords = new Map(); // email → password (GoTrue keeps a hash; this is a test double)
 
   const json = (status, body) => new Response(body === undefined ? '' : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const pgError = (e) => json(e.code === '42501' ? 403 : 400, { code: e.code || 'XX000', message: e.message, details: e.detail || null, hint: e.hint || null });
 
-  async function addUser(email) {
+  async function addUser(email, password = PASSWORD) {
     const id = require('crypto').randomUUID();
     await db.query('insert into auth.users (id, email) values ($1, $2)', [id, email]);
+    passwords.set(email, password);
     return id;
   }
 
@@ -113,13 +116,21 @@ async function startFakeSupabase() {
     const method = (init && init.method) || 'GET';
     const headers = (init && init.headers) || {};
     const body = init && init.body ? JSON.parse(init.body) : undefined;
+    // GoTrue admin API: service-role key only.
+    if (u.pathname === '/auth/v1/admin/users' && method === 'POST') {
+      if (headers.apikey !== SERVICE_KEY || headers.Authorization !== `Bearer ${SERVICE_KEY}`) return json(401, { message: 'This endpoint requires a valid service role key' });
+      if (!body.email_confirm) return json(400, { msg: 'test double: email_confirm expected' });
+      if (passwords.has(body.email)) return json(422, { code: 422, error_code: 'email_exists', msg: 'A user with this email address has already been registered' });
+      const id = await addUser(body.email, body.password);
+      return json(200, { id, email: body.email, email_confirmed_at: new Date().toISOString() });
+    }
     if (headers.apikey !== ANON_KEY) return json(401, { message: 'Invalid API key' });
 
     if (u.pathname === '/auth/v1/token') {
       const grant = u.searchParams.get('grant_type');
       if (grant === 'password') {
         const { rows } = await db.query('select id, email from auth.users where email = $1', [body.email]);
-        if (!rows.length || body.password !== PASSWORD) return json(400, { code: 'invalid_credentials', msg: 'Invalid login credentials' });
+        if (!rows.length || body.password !== passwords.get(body.email)) return json(400, { code: 'invalid_credentials', msg: 'Invalid login credentials' });
         return json(200, { access_token: `tok-${rows[0].id}`, refresh_token: `ref-${rows[0].id}`, expires_in: 3600, user: rows[0] });
       }
       if (grant === 'refresh_token') {
@@ -129,7 +140,7 @@ async function startFakeSupabase() {
         return json(200, { access_token: `tok-${m[1]}`, refresh_token: `ref-${m[1]}`, expires_in: 3600, user: rows[0] });
       }
     }
-    if (u.pathname === '/auth/v1/logout') return new Response('', { status: 204 });
+    if (u.pathname === '/auth/v1/logout') return new Response(null, { status: 204 });
 
     const rest = /^\/rest\/v1\/(?:rpc\/([a-z_]+)|([a-z_]+))$/.exec(u.pathname);
     if (!rest) return json(404, { message: `no route ${u.pathname}` });
@@ -162,7 +173,7 @@ async function startFakeSupabase() {
   // supabase.com resolves unless the whole internet is down.
   const lookup = async () => { if (net.down === 'offline') throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }); return { address: '1.2.3.4' }; };
 
-  return { db, net, fetchImpl, lookup, addUser, url: URL_BASE, anonKey: ANON_KEY, password: PASSWORD, close: () => db.close() };
+  return { db, net, fetchImpl, lookup, addUser, url: URL_BASE, anonKey: ANON_KEY, serviceKey: SERVICE_KEY, password: PASSWORD, close: () => db.close() };
 }
 
 module.exports = { startFakeSupabase };

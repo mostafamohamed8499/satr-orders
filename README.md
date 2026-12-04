@@ -210,18 +210,20 @@ npm run icons
 
 **الإعداد (مرة واحدة):**
 
-1. في Supabase Dashboard، افتحي المشروع:
-   - **Authentication ← Sign In / Providers**: اقفلي **Allow new users to sign up**، عشان محدش غيرك يقدر يعمل حساب.
-   - **Authentication ← Users ← Add user ← Create new user**: اكتبي إيميلك وباسورد، وعلّمي **Auto Confirm User**.
-   - **Project Settings ← API Keys**: انسخي رابط المشروع (`https://….supabase.co`) والـ anon / publishable key.
-2. في البرنامج: **الإعدادات ← الحسابات (Supabase)**: حطي الرابط والـ key ودوسي «حفظ واتصال»، وبعدين ادخلي بالإيميل والباسورد.
-3. أول دخول بيعمل المحل ودليل الحسابات الأساسي (31 حساب).
+1. دبل كليك على `create-satr-user.command` في فولدر البرنامج:
+   - هيسألك على الإيميل، والباسورد مرتين. الباسورد مش بيظهر وانتي بتكتبيه.
+   - بيعمل الحساب متأكد (من غير إيميل تأكيد)، ويخليكي صاحبة محل «ستر» (owner).
+   - بيطبع `done` بس، أو خطأ واضح.
+   - أول مرة، لو Supabase CLI مش داخل، هيفتح المتصفح عشان توافقي.
+   - مفتاح الـ service role بيجيبه وقت التشغيل من Supabase CLI ويفضل في الذاكرة بس. مش بيتطبع ولا بيتكتب في أي ملف.
+2. في البرنامج: **الإعدادات ← الحسابات (Supabase)**، ادخلي بالإيميل والباسورد. رابط المشروع والمفتاح العام (publishable key) متظبطين جاهز.
+3. التسجيل الجديد (sign-ups) مقفول في المشروع، فمحدش يقدر يعمل حساب من برّه.
 
 **الأمان:**
 
-- البرنامج بيستخدم الـ anon key ودخولك انتي بس. قاعدة البيانات نفسها (RLS) بتقصر كل حاجة على محلك.
+- البرنامج بيستخدم المفتاح العام (publishable key، معمول عشان يبقى علني) ودخولك انتي بس. قاعدة البيانات نفسها (RLS) بتقصر كل حاجة على محلك.
 - مفتاح الـ service role **عمره ما بيتحط** في البرنامج ولا في الكود.
-- الـ key وجلسة الدخول بيتحفظوا متشفرين على الجهاز (safeStorage).
+- جلسة الدخول بتتحفظ متشفرة على الجهاز (safeStorage).
 - كل الاتصال بـ Supabase بيحصل من البرنامج الأساسي (main process)، مش من الشاشة.
 
 **قواعد الدفاتر:** القاعدة نفسها بتمنع أي غلط حتى لو حد كلّمها مباشرة:
@@ -255,13 +257,13 @@ npm run icons
 npm run dist:mac
 ```
 
-بيطلع `dist/Satr Orders-1.8.0-arm64.dmg` و `dist/Satr Orders-1.8.0.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
+بيطلع `dist/Satr Orders-1.8.1-arm64.dmg` و `dist/Satr Orders-1.8.1.dmg` (لأجهزة Intel). النسخة مش موقّعة، فأول مرة: **كليك يمين على البرنامج ← Open ← Open**، أو من **System Settings ← Privacy & Security ← Open Anyway**.
 
 ```bash
 npm run dist:win
 ```
 
-بيطلع `dist/Satr Orders Setup 1.8.0.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
+بيطلع `dist/Satr Orders Setup 1.8.1.exe` (NSIS). أحسن تعمله من على جهاز ويندوز. ممكن تعمله من الماك، بس ساعات بيحتاج Wine. أول مرة هيظهر تحذير SmartScreen: اضغط **More info ← Run anyway**.
 
 ## 7) الاختبارات
 
@@ -293,6 +295,8 @@ src/main/settings.js  الإعدادات + تشفير safeStorage
 src/main/bhExport.js  كتابة شيت بلاك هورس جوه XML القالب
 src/shared/areas.js   توحيد الحروف وتخمين المنطقة والبحث
 src/shared/orders.js  الحالة والفلوس ورسالة واتساب والبوليصة و Code 39
+create-satr-user.command  إنشاء حساب الحسابات (بيشغّل scripts/create-satr-user.js)
+src/shared/supabase-project.js  رابط مشروع Supabase والمفتاح العام
 src/main/supabase.js  الدخول (GoTrue) والقاعدة (PostgREST) من الـ main process
 src/main/accounting.js الحسابات: الاتصال، والطابور، والنسخ الاحتياطي، والاسترجاع
 src/accounting/       المبالغ والقيود والتقارير وصيغة النسخة الاحتياطية

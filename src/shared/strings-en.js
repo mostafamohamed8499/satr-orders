@@ -570,7 +570,7 @@
     "الإيميل": "Email",
     "الباسورد": "Password",
     "دخول": "Sign in",
-    "الحساب بيتعمل مرة واحدة من لوحة Supabase (Authentication ← Users ← Add user). التسجيل من البرنامج مقفول.": "The account is created once in the Supabase dashboard (Authentication → Users → Add user). Signing up from the app is off.",
+    "رابط المشروع والمفتاح متظبطين جاهز. الحساب بيتعمل مرة واحدة بـ create-satr-user.command من فولدر البرنامج، والتسجيل الجديد مقفول.": "The project URL and key are already set. The account is created once with create-satr-user.command in the app's folder; new sign-ups are off.",
     "خروج": "Sign out",
     "النسخة الاحتياطية": "Backup",
     "نسخة دلوقتي": "Back up now",
