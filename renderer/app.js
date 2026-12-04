@@ -894,6 +894,7 @@ function showView(name) {
   if (name === 'settle') { renderSettle(); renderStatement(); }
   if (name === 'new') { loadProducts(); renderTotals(); }
   if (name === 'settings') fillSettings();
+  if (name === 'books') renderBooks();
 }
 
 // ---------------- wiring ----------------
@@ -1018,6 +1019,7 @@ function wire() {
   $('#sSave').onclick = (e) => saveSettings(e.target);
   $('#sSave2').onclick = (e) => saveSettings(e.target);
   wireAfterShip();
+  wireBooks();
   $('#sTest').onclick = (e) =>
     busy(e.target, async () => {
       const shop = await api('testConnection');

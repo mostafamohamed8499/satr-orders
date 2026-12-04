@@ -101,4 +101,45 @@
   window.satr.acctBackupNow = () => ok({ file: '/Users/satr/Documents/Satr Backups/satr-backup-2026-12-04.json', status: acctStatus });
   window.satr.acctOpenBackupDir = () => ok(true);
   window.satr.acctPickRestore = () => ok(null);
+  // «الحسابات» (books service): demo numbers only
+  const acc = [
+    { id: 'a1', code: '1101', name_ar: 'الخزينة (كاش)', name_en: 'Cash on hand' }, { id: 'a2', code: '1102', name_ar: 'فودافون كاش', name_en: 'Vodafone Cash' },
+    { id: 'a3', code: '1103', name_ar: 'البنك', name_en: 'Bank' }, { id: 'a4', code: '4101', name_ar: 'المبيعات', name_en: 'Sales' },
+  ];
+  const overview = {
+    wallets: { cash: '3250', vodafone_cash: '12400.5', bank: '28000' }, courier: '4870', card: '6200', deposits: '9600', inventory: '41250',
+    autoBlocker: '', lastRun: { queued: 14, orders: 9 }, shopifyCostError: true, defaultWallet: 'vodafone_cash', gatewayWallets: { InstaPay: 'bank', 'Vodafone Cash': 'vodafone_cash' },
+    reviews: [
+      { key: 'r1', reason: 'أوردر مدفوع كله واترفض', order: '#1031', orderId: 'o31', day: '2026-12-03', amount: '1150' },
+      { key: 'r2', reason: 'طريقة الدفع مش متربطة بمحفظة', order: '#1029', orderId: 'o29', gateway: 'Valu' },
+      { key: 'r3', reason: 'منتج من غير تكلفة', order: '#1027', orderId: 'o27' },
+    ],
+    suppliers: [{ account_id: 's1', name: 'ورشة الحاج سعيد', balance: '7500' }, { account_id: 's2', name: 'مصنع القماش', balance: '0' }],
+    partners: [
+      { id: 'p1', name: 'مصطفى', share: 60, capital: '50000', drawings: '4000', is_active: true, capital_account_id: 'c1', drawings_account_id: 'd1' },
+      { id: 'p2', name: 'شريك تاني', share: 40, capital: '30000', drawings: '0', is_active: true, capital_account_id: 'c2', drawings_account_id: 'd2' },
+    ],
+  };
+  const books = {
+    overview: () => overview, listAccounts: () => acc, info: () => ({ booksStart: '2026-12-01', openingPosted: true, periods: [{ month: '2026-11', status: 'closed' }, { month: '2026-12', status: 'open' }] }),
+    listRecurring: () => [{ id: 'rc1', name: 'إيجار المخزن', category: 'rent', amount: '4000', day_of_month: 1, paid_from: 'bank', is_active: true }],
+    productList: () => ({ shopifyError: false, products: [
+      { ref: 'v1', title: 'خمار جورجيت - بيج', sku: 'KH-GE-BG', sold: 42, shopifyCost: '210', satrCost: null },
+      { ref: 'v2', title: 'إسدال صلاة - كحلي', sku: 'IS-NV', sold: 17, shopifyCost: null, satrCost: '380' },
+      { ref: 'v3', title: 'طرحة شيفون - أسود', sku: 'TR-CH-BK', sold: 9, shopifyCost: null, satrCost: null },
+    ] }),
+    recentEntries: () => [
+      { id: 'e3', entry_no: 3, entry_date: '2026-12-04', source_type: 'settlement', description: 'تحويل بلاك هورس 2026-12-04', status: 'posted' },
+      { id: 'e2', entry_no: 2, entry_date: '2026-12-03', source_type: 'expense', description: 'تغليف', status: 'posted', attachment: true, idempotency_key: 'k2' },
+      { id: 'e1', entry_no: 1, entry_date: '2026-12-01', source_type: 'opening_balance', description: 'أرصدة افتتاحية', status: 'posted' },
+    ],
+    entryLines: () => [{ account_id: 'a3', debit: '4500', credit: '0' }, { account_id: 'a4', debit: '0', credit: '4500', order_ref: '1020' }],
+    report: () => (isEn
+      ? { title: 'Profit and loss by month', headers: ['Item', '2026-11', '2026-12', 'Total'], rows: [['Sales', 52000, 18400, 70400], ['Net sales', 52000, 18400, 70400], ['Cost of goods sold', 21000, 7300, 28300], ['Gross profit', 31000, 11100, 42100], ['Ads', 9000, 3100, 12100], ['Net profit', 22000, 8000, 30000]], totals: ['Net sales', 'Gross profit', 'Net profit'] }
+      : { title: 'الأرباح والخسائر بالشهر', headers: ['البند', '2026-11', '2026-12', 'الإجمالي'], rows: [['المبيعات', 52000, 18400, 70400], ['صافي المبيعات', 52000, 18400, 70400], ['تكلفة البضاعة المباعة', 21000, 7300, 28300], ['مجمل الربح', 31000, 11100, 42100], ['إعلانات', 9000, 3100, 12100], ['صافي الربح', 22000, 8000, 30000]], totals: ['صافي المبيعات', 'مجمل الربح', 'صافي الربح'] }),
+  };
+  window.satr.books = (m, ...a) => (books[m] ? ok(books[m](...a)) : ok({ entries: 1 }));
+  window.satr.onBooksChanged = noop;
+  for (const k of ['booksPostNow', 'booksSaveWallets', 'booksExpense', 'booksOpenAttachment', 'booksExportReport']) window.satr[k] = () => ok({ queued: 0 });
+  window.satr.booksImportMeta = () => ok(null);
 })();

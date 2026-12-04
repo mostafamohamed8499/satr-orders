@@ -26,6 +26,7 @@ const { parseAreas } = require('./src/shared/areas');
 const L = require('./src/shared/lifecycle');
 const { readFirstSheet, writeWorkbook } = require('./src/main/xlsx');
 const { Accounting, errorMessage: acctErrorMessage } = require('./src/main/accounting');
+const { Books } = require('./src/main/books');
 const I = require('./src/shared/i18n');
 const { t } = I;
 I.setDictionary(require('./src/shared/strings-en'), require('./src/shared/strings-en').HTML);
@@ -42,6 +43,7 @@ let sync = null;
 let quitting = false; // true only when the user really quits (tray / Cmd+Q / installer)
 let lastStatus = null;
 let accounting = null; // Supabase accounting (created when the app is ready)
+let books = null; // the books service (src/main/books.js), created with accounting
 const liveNotifications = new Set(); // keep references so click handlers aren't garbage-collected
 // Windows toasts read the icon with the OS, which can't look inside app.asar → use the unpacked copy.
 const ICON_PNG = path.join(ASSETS, 'icon.png').replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
@@ -180,7 +182,7 @@ function startSync() {
   let domain = '';
   try { domain = client.domain(); } catch { domain = ''; }
   sync = new OrderSync(client, app.getPath('userData'), () => domain);
-  sync.on('updated', (orders) => send('orders:updated', orders));
+  sync.on('updated', (orders) => { send('orders:updated', orders); scheduleBooks(); });
   sync.on('status', (s) => {
     lastStatus = s;
     send('sync:status', s);
@@ -662,6 +664,109 @@ handle('acct:runRestore', (token) => acct().runRestore(token, (p) => send('acct:
 handle('acct:retryFailed', (id) => acct().retryFailed(String(id)));
 handle('acct:dismissFailed', (id) => acct().dismissFailed(String(id)));
 
+// ---------------- the books («الحسابات») ----------------
+// Rules: src/accounting/rules.js; service: src/main/books.js. The window calls a fixed list of methods.
+const BOOKS_METHODS = new Set([
+  'overview', 'info', 'listReviews', 'dismissReview', 'action', 'settle', 'setBooksStart', 'openingPrefill', 'postOpening',
+  'closeMonth', 'reopenMonth', 'listSuppliers', 'createSupplier', 'listPartners', 'createPartner', 'setPartnerShare',
+  'productList', 'saveCost', 'listRecurring', 'saveRecurring', 'stopRecurring', 'listAccounts', 'recentEntries',
+  'entryLines', 'reverse', 'report',
+]);
+const booksSvc = () => {
+  if (!books) throw new Error(t('البرنامج لسه بيفتح، جرّبي كمان ثانية'));
+  return books;
+};
+/** Database / connection errors in the interface language. */
+const booksErr = (e) => { throw e && e.kind ? new Error(acctErrorMessage(e)) : e; };
+handle('books:call', async (method, ...args) => {
+  if (!BOOKS_METHODS.has(method)) throw new Error(t('إجراء مش معروف'));
+  try {
+    return await booksSvc()[method](...args);
+  } catch (e) {
+    return booksErr(e);
+  }
+});
+handle('books:postNow', () => booksSvc().postOrders().catch(booksErr));
+handle('books:saveWallets', (defaultWallet, gatewayWallets) => {
+  settings.save({ acctDefaultWallet: defaultWallet, acctGatewayWallets: gatewayWallets });
+  return { defaultWallet: settings.load().acctDefaultWallet, gatewayWallets: booksSvc().gatewayWallets() };
+});
+handle('books:importMeta', async () => {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: t('ملف مصروف إعلانات Meta'),
+    properties: ['openFile'],
+    filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'csv'] }],
+  });
+  if (canceled || !filePaths || !filePaths[0]) return null;
+  const file = filePaths[0];
+  const buf = fs.readFileSync(file);
+  let table;
+  if (/\.csv$/i.test(file)) table = L.parseCsv(buf.toString('utf8'));
+  else if (/\.xlsx$/i.test(file)) table = await readFirstSheet(buf);
+  else throw new Error(t('الملف لازم يكون xlsx أو csv'));
+  const r = await booksSvc().importMeta(table, L.parseAmount).catch(booksErr);
+  return { fileName: path.basename(file), ...r };
+});
+/** Expense receipt: copied next to the backups (attachments/<key>.<ext>); the books keep the link. */
+handle('books:expense', async (p, withAttachment) => {
+  const key = `app:${require('crypto').randomUUID()}`;
+  let attachment = '';
+  if (withAttachment) {
+    const r = await dialog.showOpenDialog(win, { title: t('صورة الإيصال'), properties: ['openFile'], filters: [{ name: 'PDF / صور', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'heic', 'webp'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const dir = path.join(acct().backupDir(), 'attachments');
+    fs.mkdirSync(dir, { recursive: true });
+    attachment = path.join(dir, `${key.replace(/[^a-z0-9-]/gi, '_')}${path.extname(r.filePaths[0]).toLowerCase()}`);
+    fs.copyFileSync(r.filePaths[0], attachment);
+  }
+  const res = await booksSvc().action('expense', { ...p, key }).catch(booksErr);
+  if (attachment) booksSvc().setAttachment(key, attachment);
+  return res;
+});
+handle('books:openAttachment', async (key) => {
+  const f = booksSvc().attachmentOf(String(key));
+  if (!f || !fs.existsSync(f)) throw new Error(t('الإيصال مش موجود على الجهاز ده'));
+  const err = await shell.openPath(f);
+  if (err) throw new Error(err);
+  return true;
+});
+handle('books:exportReport', async (kind, from, to, opts = {}) => {
+  const [ar, en] = await booksSvc().reportBoth(kind, from, to, opts).catch(booksErr);
+  if (!ar.rows.length) throw new Error(t('مفيش بيانات في الفترة دي'));
+  const span = [from || '…', to || '…'].join('_');
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: I.isEn() ? en.title : ar.title,
+    defaultPath: path.join(app.getPath('downloads'), `${en.title.replace(/[^A-Za-z0-9 ]/g, '').trim().replace(/\s+/g, '-')}-${span}.xlsx`),
+    filters: [{ name: 'Excel', extensions: ['xlsx'] }],
+  });
+  if (canceled || !filePath) return null;
+  const outPath = /\.xlsx$/i.test(filePath) ? filePath : filePath + '.xlsx';
+  const sheet = (tbl, rtl) => ({
+    name: tbl.title.slice(0, 31),
+    headers: tbl.headers,
+    rows: tbl.subtitle ? [[tbl.subtitle], ...tbl.rows] : tbl.rows,
+    rtl,
+  });
+  try {
+    fs.writeFileSync(outPath, await writeWorkbook([sheet(ar, true), { ...sheet(en, false), name: `${en.title.slice(0, 27)} EN` }]));
+  } catch (e) {
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرب تاني.'));
+    throw e;
+  }
+  shell.showItemInFolder(outPath);
+  return { file: outPath, count: ar.rows.length };
+});
+
+/** After a sync: post the orders' entries (debounced, quiet on failure — the list shows why). */
+let booksTimer = null;
+function scheduleBooks(delay = 20000) {
+  if (!books) return;
+  clearTimeout(booksTimer);
+  booksTimer = setTimeout(() => {
+    books.postOrders().then(() => send('books:changed', null)).catch((e) => console.error('books:', e.message));
+  }, delay);
+}
+
 // ---------------- app lifecycle ----------------
 function startedHidden() {
   if (process.argv.includes('--hidden')) return true;
@@ -692,6 +797,11 @@ app.whenReady().then(() => {
   accounting = new Accounting({ settings, dirs: { userData: app.getPath('userData'), documents: app.getPath('documents') } });
   accounting.on('status', (st) => send('acct:status', st));
   accounting.start();
+  books = new Books({ accounting, getOrders: () => (sync ? sync.list() : []), userData: app.getPath('userData'), getShopify: () => client });
+  // Hourly (and shortly after start): every synced order, and recurring expenses that fell due.
+  const booksTick = () => books.postOrders().then(() => books.postRecurringDue()).then(() => send('books:changed', null)).catch((e) => console.error('books:', e.message));
+  setTimeout(booksTick, 60000);
+  setInterval(booksTick, 3600 * 1000);
 });
 
 // The window is hidden, never destroyed, on close — so this only fires on a real quit.

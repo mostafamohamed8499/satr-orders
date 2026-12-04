@@ -10,10 +10,11 @@ const L = window.SatrLifecycle;
  * Show a confirmation dialog. html = form fields; read(body) returns the values or throws (Arabic
  * text) to keep the dialog open. Resolves with the values, or null when cancelled.
  */
-function askModal({ title, html = '', okText, read = () => ({}) }) {
+function askModal({ title, html = '', okText, read = () => ({}), onOpen = null }) {
   const modal = $('#modal');
   $('#modalTitle').textContent = title;
   $('#modalBody').innerHTML = html;
+  if (onOpen) onOpen($('#modalBody'));
   $('#modalOk').textContent = okText || t('تأكيد');
   modal.classList.remove('hidden');
   const first = $('#modalBody input, #modalBody select');
@@ -101,16 +102,29 @@ async function doRestock(ids, btn) {
   });
 }
 
-function settleFields(defaultRef = '') {
+/** received: what arrived (prefilled) — shown only when the books are signed in. */
+function settleFields(defaultRef = '', received = null) {
+  const books = received != null && booksOn();
   return `<div class="row2">
       <label>${t('تاريخ التحصيل')}<input id="mDate" type="date" value="${todayIso()}" max="${todayIso()}" /></label>
       <label>${t('رقم التحويل / المرجع')}<input id="mRef" value="${esc(defaultRef)}" autocomplete="off" /></label>
-    </div>`;
+    </div>
+    ${books ? `<div class="row2">
+      <label>${t('التحويل نزل على')}<select id="mWallet">${walletOptions('bank')}</select></label>
+      <label>${t('المبلغ اللي نزل فعلاً')}<input id="mReceived" type="text" inputmode="decimal" data-num value="${esc(String(received))}" /></label>
+    </div><p class="hint">${t('للحسابات: الفرق بين المطلوب واللي نزل بيتسجّل مصاريف شحن وتحصيل.')}</p>` : ''}`;
 }
 const readSettle = (b) => {
   const date = $('#mDate', b).value;
   if (!date) throw new Error('تاريخ التحصيل غلط');
-  return { date, ref: $('#mRef', b).value.trim() };
+  const out = { date, ref: $('#mRef', b).value.trim() };
+  if ($('#mWallet', b)) {
+    const r = S.toLatinDigits($('#mReceived', b).value).trim().replace(/[٬,\s]/g, '');
+    if (!/^\d+(\.\d{1,4})?$/.test(r)) throw new Error('المبلغ غلط');
+    out.wallet = $('#mWallet', b).value;
+    out.received = r;
+  }
+  return out;
 };
 
 async function doSettle(ids, btn) {
@@ -118,12 +132,20 @@ async function doSettle(ids, btn) {
   const total = orders.reduce((s, o) => s + S.codAmount(o), 0);
   const v = await askModal({
     title: t('اتحصّل {n} أوردر — {amount}', { n: ids.length, amount: uiMoney(total) }),
-    html: settleFields(),
+    html: settleFields('', total),
     okText: t('اتحصّل'),
     read: readSettle,
   });
   if (!v) return;
-  await busy(btn, async () => reportResult(await api('applyLifecycle', ids, 'settled', v)));
+  await busy(btn, async () => {
+    const res = await api('applyLifecycle', ids, 'settled', { date: v.date, ref: v.ref });
+    reportResult(res);
+    if (v.wallet && res.done && res.done.length) {
+      const done = orders.filter((o) => res.done.some((d) => d === o.id || d.id === o.id || d.name === o.name));
+      const expected = (done.length ? done : orders).reduce((s, o) => s + S.codAmount(o), 0);
+      await bkSettle({ ref: v.ref || `${v.date}:${orders.map((o) => o.name).join(',')}`.slice(0, 200), day: v.date, wallet: v.wallet, received: v.received, feeColumns: false, expectedCod: expected });
+    }
+  });
 }
 
 // ---------------- repeat refusers ----------------
@@ -312,7 +334,8 @@ async function importStatement(btn) {
       toast(e.message, 'err');
     }
   }
-  state.statement = { fileName: file.fileName, errors: parsed.errors, matches, picked: new Set(matches.filter((m) => m.status === 'matched').map((m) => m.line)) };
+  const feeColumns = ['shippingFee', 'codFee', 'returnFee'].some((f) => parsed.mapping[f] !== undefined);
+  state.statement = { fileName: file.fileName, errors: parsed.errors, matches, feeColumns, picked: new Set(matches.filter((m) => m.status === 'matched').map((m) => m.line)) };
   renderStatement();
 }
 
@@ -359,7 +382,7 @@ function renderStatement() {
       </table>
     </div>
     <div class="card settlebar">
-      ${settleFields(st.fileName.replace(/\.(xlsx|csv)$/i, ''))}
+      ${settleFields(st.fileName.replace(/\.(xlsx|csv)$/i, ''), statementBooks(st).received)}
       <div class="actions">
         <button class="primary" id="stConfirm" ${picked.length ? '' : 'disabled'}>${t('تأكيد تحصيل {n} أوردر — {amount}', { n: picked.length, amount: uiMoney(pickedTotal) })}</button>
         <button class="ghost" id="stCancel">${t('إلغاء')}</button>
@@ -379,10 +402,32 @@ function renderStatement() {
       const items = st.matches.filter((m) => st.picked.has(m.line)).map((m) => ({ id: m.orderId, needsDelivered: !!m.needsDelivered }));
       const res = await api('settleFromStatement', items, v.date, v.ref);
       reportResult(res, t('اتحصّل {n} أوردر ✓', { n: res.done.length }));
+      if (v.wallet && res.done && res.done.length) {
+        const sb = statementBooks(st);
+        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: v.received, ...sb.fees, feeColumns: st.feeColumns, expectedCod: sb.expected, diffs: sb.diffs });
+      }
       state.statement = null;
       renderStatement();
       renderSettle();
     });
+}
+
+/**
+ * What the picked statement lines mean for the books: the fees (from the statement's columns; return
+ * fees from every line, returned orders included), the COD expected, and what should have arrived.
+ */
+function statementBooks(st) {
+  const picked = st.matches.filter((m) => st.picked.has(m.line));
+  const sum = (rows, f) => Math.round(rows.reduce((s, m) => s + (Number(m[f]) || 0), 0) * 100) / 100;
+  const fees = { shippingFees: sum(picked, 'shippingFee'), codFees: sum(picked, 'codFee'), returnFees: sum(st.matches, 'returnFee') };
+  const collected = sum(picked, 'collected');
+  const received = st.feeColumns ? Math.round((collected - fees.shippingFees - fees.codFees - fees.returnFees) * 100) / 100 : collected;
+  return {
+    fees,
+    expected: sum(picked, 'expected'),
+    received: Math.max(0, received),
+    diffs: picked.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
+  };
 }
 
 // ---------------- Excel reports ----------------

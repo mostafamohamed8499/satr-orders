@@ -107,6 +107,19 @@ class Books {
     return this.listReviews();
   }
 
+  // ─── Receipts (kept on this Mac next to the backups; the ledger has no file column) ──
+
+  attachments() {
+    try { return JSON.parse(fs.readFileSync(path.join(path.dirname(this.file), 'accounting-attachments.json'), 'utf8')); } catch { return {}; }
+  }
+
+  setAttachment(key, file) {
+    const all = { ...this.attachments(), [key]: file };
+    fs.writeFileSync(path.join(path.dirname(this.file), 'accounting-attachments.json'), JSON.stringify(all, null, 1));
+  }
+
+  attachmentOf(key) { return this.attachments()[key] || ''; }
+
   // ─── Facts from Supabase ───────────────────────────────────────────────────
 
   org() { return this.acct.orgId(); }
@@ -546,8 +559,9 @@ class Books {
 
   async recentEntries(limit = 100) {
     const org = this.org();
-    const entries = await this.acct.client.rest('GET', `journal_entries?org_id=eq.${org}&order=entry_no.desc&limit=${Math.min(500, Number(limit) || 100)}&select=id,entry_no,entry_date,description,source_type,status,reverses_entry_id`);
-    return entries || [];
+    const entries = await this.acct.client.rest('GET', `journal_entries?select=id,entry_no,entry_date,description,source_type,status,reverses_entry_id,idempotency_key&org_id=eq.${org}&order=entry_no.desc&limit=${Math.min(500, Number(limit) || 100)}`);
+    const att = this.attachments();
+    return (entries || []).map((e) => ({ ...e, attachment: !!att[e.idempotency_key] }));
   }
 
   async entryLines(entryId) {

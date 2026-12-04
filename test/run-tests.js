@@ -787,7 +787,7 @@ const rawOrder = (over = {}) => ({
   I.setDictionary(EN, EN.HTML);
   await test('every t() string has an English entry, with the same {placeholders}', () => {
     const keys = new Set();
-    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js', 'src/main/books.js']) {
+    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js', 'src/main/books.js', 'renderer/books.js']) {
       const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
       for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
     }
@@ -809,7 +809,7 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual(missing, []);
     // plain Arabic text in index.html (translated by translateTree)
     const html = fs.readFileSync(path.join(ROOT, 'renderer/index.html'), 'utf8');
-    for (const id of ['view-returns', 'view-settle', 'view-settings']) {
+    for (const id of ['view-returns', 'view-settle', 'view-settings', 'view-books']) {
       const block = html.slice(html.indexOf(`id="${id}"`), html.indexOf('</section>', html.indexOf(`id="${id}"`)));
       // elements marked lang="ar" (the language switch) stay Arabic in both languages
       const texts = [...block.matchAll(/<([^<>]*)>([^<>]*[؀-ۿ][^<>]*)</g)].filter((m) => !/\blang="ar"/.test(m[1])).map((m) => I.norm(m[2])).filter(Boolean);
@@ -821,7 +821,7 @@ const rawOrder = (over = {}) => ({
     const rules = fs.readFileSync(path.join(ROOT, 'src/accounting/rules.js'), 'utf8');
     // without Meta's column-name synonyms (they match file headers, they are not interface text)
     const rulesUi = rules.slice(0, rules.indexOf('const META_DAY')) + rules.slice(rules.indexOf('function parseMetaSpend'));
-    const src = rulesUi + ['src/accounting/tables.js', 'src/main/books.js'].map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+    const src = rulesUi + ['src/accounting/tables.js', 'src/main/books.js', 'renderer/books.js'].map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
     const lits = [...src.matchAll(/'([^'\n]*[؀-ۿ][^'\n]*)'/g)].map((m) => m[1]).filter((k) => !/=>|[\\|]/.test(k));
     assert.deepStrictEqual([...new Set(lits)].filter((k) => !norm.has(I.norm(k))), []);
   });

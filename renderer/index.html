@@ -17,6 +17,7 @@
       <button data-view="export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></svg><span>تصدير بلاك هورس</span></button>
       <button data-view="returns"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>المرتجعات</span><span class="navcount hidden" id="navReturns"></span></button>
       <button data-view="settle"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/><path d="M6 9.5v5M18 9.5v5"/></svg><span>التحصيل</span></button>
+      <button data-view="books"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>الحسابات</span></button>
       <button data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>الإعدادات</span></button>
     </nav>
     <button type="button" class="langswitch" id="langToggle" data-no-i18n lang="en">English</button>
@@ -193,6 +194,27 @@
       <div class="statement hidden" id="stStatement"></div>
     </section>
 
+    <!-- THE BOOKS (accounting) — content built by renderer/books.js -->
+    <section id="view-books" class="view">
+      <header class="topbar">
+        <h2>الحسابات</h2>
+        <div class="tools">
+          <div class="seg bk-tabs" id="bkTabs" role="tablist" aria-label="الحسابات">
+            <button type="button" data-bktab="summary" role="tab" aria-checked="true">الملخص</button>
+            <button type="button" data-bktab="expenses" role="tab" aria-checked="false">المصروفات</button>
+            <button type="button" data-bktab="suppliers" role="tab" aria-checked="false">الموردين</button>
+            <button type="button" data-bktab="costs" role="tab" aria-checked="false">تكلفة المنتجات</button>
+            <button type="button" data-bktab="partners" role="tab" aria-checked="false">الشركاء</button>
+            <button type="button" data-bktab="meta" role="tab" aria-checked="false">إعلانات Meta</button>
+            <button type="button" data-bktab="reports" role="tab" aria-checked="false">التقارير</button>
+            <button type="button" data-bktab="entries" role="tab" aria-checked="false">القيود</button>
+            <button type="button" data-bktab="setup" role="tab" aria-checked="false">البداية والقفل</button>
+          </div>
+        </div>
+      </header>
+      <div class="bk-body" id="bkBody"></div>
+    </section>
+
     <section id="view-settings" class="view">
       <header class="topbar"><h2>الإعدادات</h2></header>
       <div class="form-grid">
@@ -354,6 +376,7 @@
   <script src="../src/shared/lifecycle.js"></script>
   <script src="returns.js"></script>
   <script src="accounting.js"></script>
+  <script src="books.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -512,3 +512,35 @@ input[type="date"] { min-height: 40px; }
 button.small { padding: 4px 10px; font-size: 13px; }
 .acct-banner { display: flex; align-items: center; gap: 10px; margin: 14px 24px 0; padding: 12px 16px; border-radius: var(--r); background: var(--awaiting-bg); color: var(--awaiting); font-size: 14px; line-height: 1.6; }
 .acct-banner span { flex: 1; }
+
+/* ---------------- the books («الحسابات») ---------------- */
+.bk-tabs { flex-wrap: wrap; }
+.bk-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 0 0 24px; }
+.bk-body > .card, .bk-body > .bk-filter, .bk-body > #rpOut, .bk-body > .bk-pad, .bk-body > .bk-actions { margin: 0 24px; }
+.bk-body .tablewrap.bk-table { flex: none; margin: 0 24px; overflow: auto; max-height: none; }
+.bk-body .card .tablewrap.bk-table { margin: 0; box-shadow: none; }
+.bk-body #rpOut .tablewrap.bk-table { margin: 0; }
+.bk-body .form-grid.bk-grid { padding: 0 24px; overflow: visible; }
+.bk-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; padding: 0 24px; }
+.bk-cards .statcard .big { font-size: 26px; color: var(--ink); }
+.bk-cards .statcard.owe .big { color: var(--delivered); }
+.bk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 0; }
+.bk-warn { border-color: color-mix(in srgb, var(--awaiting) 45%, var(--line)); background: var(--awaiting-bg); color: var(--awaiting); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bk-rowbtns { white-space: nowrap; text-align: end; }
+.bk-rowbtns button { margin-inline-start: 6px; }
+.bk-body table.orders tbody tr { cursor: default; }
+.bk-body table.orders tbody tr[data-entry] { cursor: pointer; }
+.bk-lines td { background: var(--surface-2); }
+.bk-missing td { color: var(--awaiting); }
+.bk-cost, .bk-share { width: 110px; min-height: 34px; }
+.bk-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.bk-filter label { display: grid; gap: 6px; min-width: 160px; }
+.bk-filter .actions { margin: 0; }
+.bk-report .bk-rtitle { margin: 0; padding: 14px 16px 6px; font-size: 16px; }
+.bk-report tr.bk-total td { font-weight: 700; background: var(--surface-2); }
+.bk-report td { white-space: pre; }
+.bk-gw { margin-bottom: 8px; }
+.row3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+.modal:has(.bk-mline) { width: min(620px, 100%); }
+.badge.bad { background: var(--danger-bg); color: var(--danger); }
+.bk-empty { margin: 0 24px; }
