@@ -577,6 +577,10 @@
     "تغيير الفولدر": "Change folder",
     "فتح الفولدر": "Open folder",
     "بتتعمل نسخة لوحدها كل يوم والبرنامج مفتوح، وبيتحفظ آخر 30 يوم. الاسترجاع بيعيد كل القيود بنفس أرقامها في محل فاضي.": "A backup is made by itself every day while the app is open, and the last 30 days are kept. Restore re-creates every entry with the same numbers in an empty shop.",
+    'العربون نزل فين': 'Where the deposit was paid',
+    'فودافون كاش': 'Vodafone Cash',
+    'البنك': 'Bank',
+    'الخزينة (كاش)': 'Cash box',
     // ---- accounting phase 3: posting rules, the books service, reports ----
     'التاريخ غلط': 'Invalid date',
     'المبلغ غلط': 'Invalid amount',

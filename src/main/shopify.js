@@ -24,7 +24,16 @@ const ORDER_FIELDS = `
   settlementRef: metafield(namespace: "satr", key: "settlement_ref") { value }
   restocked: metafield(namespace: "satr", key: "restocked") { value }
   paymentTerms { paymentTermsType paymentTermsName }
+  paymentGatewayNames
+  transactions(first: 20) { kind status processedAt gateway }
+  depositWallet: metafield(namespace: "satr", key: "deposit_wallet") { value }
 `;
+
+/** When the order was paid online: the last successful sale / capture. */
+function paidAtOf(n) {
+  const ok = (n.transactions || []).filter((x) => x && x.status === 'SUCCESS' && (x.kind === 'SALE' || x.kind === 'CAPTURE') && x.processedAt);
+  return ok.map((x) => x.processedAt).sort().pop() || '';
+}
 
 /** Shopify order → the flat object the app uses everywhere. */
 function normalizeOrder(n) {
@@ -71,6 +80,9 @@ function normalizeOrder(n) {
     settlementRef: n.settlementRef?.value || '',
     restocked: n.restocked?.value === 'true',
     paymentTerms: n.paymentTerms?.paymentTermsType || '',
+    gateways: n.paymentGatewayNames || [],
+    paidAt: paidAtOf(n),
+    depositWallet: n.depositWallet?.value || '',
   };
 }
 
@@ -177,6 +189,27 @@ class ShopifyClient {
       out.push(...d.orders.nodes.map(normalizeOrder));
       if (!d.orders.pageInfo.hasNextPage) break;
       after = d.orders.pageInfo.endCursor;
+    }
+    return out;
+  }
+
+  /**
+   * Variant ids and Shopify's unit cost for the orders' lines (same order and filter as items).
+   * Needs read_products or read_inventory, which the order sync does not: callers treat a refusal
+   * as "no Shopify costs". Returns Map order id → [{ variantId, unitCost }].
+   */
+  async lineItemCosts(ids) {
+    const out = new Map();
+    for (let i = 0; i < ids.length; i += 25) {
+      const d = await this.graphql(`query($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { id lineItems(first: 50) { nodes {
+          quantity currentQuantity variant { legacyResourceId inventoryItem { unitCost { amount } } } } } } } }`, { ids: ids.slice(i, i + 25) });
+      for (const n of d.nodes || []) {
+        if (!n || !n.id) continue;
+        out.set(n.id, (n.lineItems?.nodes || []).filter((li) => (li.currentQuantity ?? li.quantity) > 0).map((li) => ({
+          variantId: li.variant?.legacyResourceId || '',
+          unitCost: li.variant?.inventoryItem?.unitCost?.amount ?? null,
+        })));
+      }
     }
     return out;
   }

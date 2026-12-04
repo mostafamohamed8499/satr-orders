@@ -42,6 +42,7 @@
     settled_at: 'date_time',
     settlement_ref: 'single_line_text_field',
     restocked: 'boolean',
+    deposit_wallet: 'single_line_text_field',
   };
 
   const hasTag = (o, tag) => (o.tags || []).some((t) => String(t).trim().toLowerCase() === tag);

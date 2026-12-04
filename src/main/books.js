@@ -29,6 +29,8 @@ function translateTable(tbl, en) {
 
 const DEFAULT_GATEWAYS = Object.freeze({ instapay: 'bank', 'bank transfer': 'bank', 'bank deposit': 'bank', 'vodafone cash': 'vodafone_cash', cash: 'cash' });
 const CHUNK = 200;
+/** Same as the rules' product_ref on sales lines: variant, else SKU, else title. */
+const productRef = (i) => String(i.variantId || i.sku || i.title);
 const uuid = () => crypto.randomUUID();
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const needDay = (d) => { if (!DAY.test(String(d || ''))) throw new Error(t('التاريخ غلط')); return d; };
@@ -43,9 +45,15 @@ const tr = (fn) => { try { return fn(); } catch (e) { throw new Error(t(e.messag
 
 class Books {
   /** accounting: Accounting; getOrders(): the synced orders; userData: folder for the review list. */
-  constructor({ accounting, getOrders, userData, now }) {
+  constructor({ accounting, getOrders, userData, now, getShopify }) {
     this.acct = accounting;
     this.getOrders = getOrders || (() => []);
+    this.getShopify = getShopify || (() => null);
+    this.lineFile = path.join(userData, 'accounting-line-costs.json');
+    this.lineCosts = new Map(); // order id → { at: updatedAt, lines: [{ variantId, unitCost }] }
+    this.shopifyCostError = '';
+    this.shopifyCostRetryAt = 0;
+    try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(this.lineFile, 'utf8')))) this.lineCosts.set(k, v); } catch { /* none yet */ }
     this.now = now || (() => Date.now());
     this.file = path.join(userData, 'accounting-reviews.json');
     this.reviews = new Map();
@@ -138,9 +146,35 @@ class Books {
   costOf(costs) {
     return (i) => {
       if (i.unitCost != null && i.unitCost !== '' && money(i.unitCost).gt(0)) return money(i.unitCost);
-      const local = costs.get(String(i.variantId || ''));
+      const local = costs.get(productRef(i));
       return local ? money(local.cost) : null;
     };
+  }
+
+  /**
+   * The orders with each line's variant id and Shopify cost added. Fetched once per order version
+   * and kept on disk. Reading costs needs read_products (or read_inventory) on the Shopify app; if
+   * Shopify refuses, the orders go on without them (the product-costs screen is used instead).
+   */
+  async withShopifyCosts(orders) {
+    const shop = this.getShopify();
+    const stale = orders.filter((o) => { const c = this.lineCosts.get(o.id); return !c || c.at !== (o.updatedAt || ''); });
+    if (shop && stale.length && this.now() >= this.shopifyCostRetryAt) {
+      try {
+        const got = await shop.lineItemCosts(stale.map((o) => o.id));
+        for (const o of stale) if (got.has(o.id)) this.lineCosts.set(o.id, { at: o.updatedAt || '', lines: got.get(o.id) });
+        this.shopifyCostError = '';
+        try { fs.writeFileSync(this.lineFile, JSON.stringify(Object.fromEntries(this.lineCosts))); } catch { /* cache only */ }
+      } catch (e) {
+        this.shopifyCostError = e.message;
+        this.shopifyCostRetryAt = this.now() + 6 * 3600 * 1000;
+      }
+    }
+    return orders.map((o) => {
+      const c = this.lineCosts.get(o.id);
+      if (!c || c.lines.length !== (o.items || []).length) return o;
+      return { ...o, items: o.items.map((i, k) => ({ ...i, variantId: i.variantId || c.lines[k].variantId, unitCost: i.unitCost != null ? i.unitCost : c.lines[k].unitCost })) };
+    });
   }
 
   settings() { return this.acct.settings.load(); }
@@ -208,7 +242,7 @@ class Books {
       try {
         const blocker = await this.autoBlocker();
         if (blocker) { this.lastRun = { at: this.now(), blocked: blocker }; return this.lastRun; }
-        const list = (orders || this.getOrders()).filter((o) => o && (o.legacyId || o.id));
+        const list = await this.withShopifyCosts((orders || this.getOrders()).filter((o) => o && (o.legacyId || o.id)));
         const ctx = await this.ctx();
         const states = await this.ledgerFor([...new Set(list.map((o) => String(o.legacyId)))]);
         let queued = 0;
@@ -399,7 +433,7 @@ class Books {
   /** What to prefill: open orders' deposits and the in-transit cost, from the synced orders. */
   async openingPrefill(booksStart) {
     const costs = await this.costs(true);
-    return R.openingCandidates(this.getOrders(), needDay(booksStart), this.costOf(costs));
+    return R.openingCandidates(await this.withShopifyCosts(this.getOrders()), needDay(booksStart), this.costOf(costs));
   }
 
   /**
@@ -454,6 +488,27 @@ class Books {
   }
 
   async listCosts() { return [...(await this.costs(true)).values()]; }
+
+  /** Every product sold in the synced orders, with its cost (Shopify's or Satr's) for the costs screen. */
+  async productList() {
+    const costs = await this.costs(true);
+    const by = new Map();
+    for (const o of await this.withShopifyCosts(this.getOrders())) {
+      for (const i of o.items || []) {
+        const ref = productRef(i);
+        const p = by.get(ref) || { ref, title: i.title + (i.variantTitle ? ` — ${i.variantTitle}` : ''), sku: i.sku || '', shopifyCost: null, satrCost: null, sold: 0 };
+        if (i.unitCost != null && money(i.unitCost).gt(0)) p.shopifyCost = money(i.unitCost).toString();
+        p.sold += Number(i.quantity) || 0;
+        by.set(ref, p);
+      }
+    }
+    for (const c of costs.values()) {
+      const p = by.get(String(c.variant_ref)) || { ref: String(c.variant_ref), title: c.title, sku: '', shopifyCost: null, satrCost: null, sold: 0 };
+      p.satrCost = money(c.cost).toString();
+      by.set(p.ref, p);
+    }
+    return { products: [...by.values()].sort((a, b) => b.sold - a.sold), shopifyError: this.shopifyCostError };
+  }
   async saveCost(variantRef, title, cost) {
     const ref = String(variantRef || '').trim();
     if (!ref) throw new Error(t('المنتج مش معروف'));
@@ -535,6 +590,7 @@ class Books {
       reviews: this.listReviews(),
       gatewayWallets: this.gatewayWallets(),
       defaultWallet: this.settings().acctDefaultWallet || 'vodafone_cash',
+      shopifyCostError: this.shopifyCostError,
     };
   }
 
@@ -567,7 +623,9 @@ class Books {
       case 'products': {
         const costs = await this.costs(true);
         const titles = new Map([...costs.values()].map((x) => [String(x.variant_ref), x.title]));
-        for (const o of this.getOrders()) for (const i of o.items || []) if (i.variantId && !titles.has(String(i.variantId))) titles.set(String(i.variantId), i.title + (i.variantTitle ? ` — ${i.variantTitle}` : ''));
+        for (const o of await this.withShopifyCosts(this.getOrders())) {
+          for (const i of o.items || []) if (!titles.has(productRef(i))) titles.set(productRef(i), i.title + (i.variantTitle ? ` — ${i.variantTitle}` : ''));
+        }
         return T.productProfitTable(await c.rpc('report_product_profit', { p_org: org, p_from: from, p_to: to }), (ref) => titles.get(String(ref)) || ref);
       }
       case 'ads': return T.adsVsSalesTable(await c.rpc('report_ads_vs_sales', { p_org: org, p_from: from, p_to: to }));

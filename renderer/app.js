@@ -377,6 +377,9 @@ function renderDrawer() {
         <h3>العربون</h3>
         <div class="deposit-row">
           <input type="text" inputmode="decimal" autocomplete="off" data-num id="dDeposit" value="${dep || expected}" ${o.cancelledAt ? 'disabled' : ''} />
+          <select id="dDepositWallet" title="${esc(t('العربون نزل فين'))}" ${o.cancelledAt ? 'disabled' : ''}>
+            ${[['vodafone_cash', 'فودافون كاش'], ['bank', 'البنك'], ['cash', 'الخزينة (كاش)']].map(([k, l]) => `<option value="${k}" ${(o.depositWallet || state.settings.acctDefaultWallet || 'vodafone_cash') === k ? 'selected' : ''}>${esc(t(l))}</option>`).join('')}
+          </select>
           <button class="ok" id="dDepositBtn" ${o.cancelledAt ? 'disabled' : ''}>${dep ? 'تعديل العربون' : 'تم دفع العربون'}</button>
         </div>
         <p class="hint">${esc(t('{per} × {n} قطعة = {total}. التاج بيتضاف كـ deposit-المبلغ (مش بيتشال تاج قديم).', { per: state.settings.depositPerPiece || 200, n: S.pieceCount(o), total: expected }))}</p>
@@ -420,8 +423,8 @@ function renderDrawer() {
   $('#dClose', d).onclick = closeDrawer;
   $('#dDepositBtn', d).onclick = (e) =>
     busy(e.target, async () => {
-      const amount = Number($('#dDeposit', d).value);
-      const fresh = await api('markDeposit', o.id, amount);
+      const amount = Number(S.toLatinDigits($('#dDeposit', d).value));
+      const fresh = await api('markDeposit', o.id, amount, $('#dDepositWallet', d).value);
       upsertOrders([fresh]);
       toast(t('اتسجل عربون {amount} على {name} ✓', { amount, name: o.name }), 'ok');
     });

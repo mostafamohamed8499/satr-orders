@@ -49,7 +49,11 @@ const DEFAULTS = {
   acctShopName: '',
   acctLastBackup: '', // YYYY-MM-DD of the last daily backup
   acctLastPing: 0, // ms timestamp of the last keep-awake ping
+  acctDefaultWallet: 'vodafone_cash', // where a deposit arrives unless the drawer says otherwise
+  acctGatewayWallets: {}, // Shopify payment method (lower case) → wallet, on top of the built-in ones
 };
+
+const WALLET_KEYS = ['cash', 'vodafone_cash', 'bank'];
 
 /** Keep only governorate → non-negative number; blank removes the price. */
 function cleanRates(v) {
@@ -123,6 +127,16 @@ function save(partial, { internal = false } = {}) {
     if (k === 'shippingRatesEdited') continue;
     if (k === 'theme') { if (THEMES.includes(v)) next.theme = v; continue; }
     if (k === 'language') { if (LANGUAGES.includes(v)) next.language = v; continue; }
+    if (k === 'acctDefaultWallet') { if (WALLET_KEYS.includes(v)) next[k] = v; continue; }
+    if (k === 'acctGatewayWallets') {
+      const m = {};
+      for (const [g, w] of Object.entries(v && typeof v === 'object' ? v : {})) {
+        const name = String(g).trim().toLowerCase();
+        if (name && WALLET_KEYS.includes(w)) m[name] = w;
+      }
+      next[k] = m;
+      continue;
+    }
     if (k === 'brandColor') { if (/^#[0-9a-f]{6}$/i.test(String(v))) next.brandColor = String(v).toLowerCase(); continue; }
     next[k] = typeof DEFAULTS[k] === 'number' ? Number(toLatinDigits(v)) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : toLatinDigits(String(v).trim());
   }

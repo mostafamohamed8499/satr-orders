@@ -20,7 +20,7 @@ const COST = new Map([['v600', '250'], ['v700', '280'], ['v500', '200']]);
 // §5 example 4 (crosses the start date 2026-10-01) and example 1 (deposit, COD), plus a refused order.
 const order990 = (over = {}) => ({
   id: 'gid://shopify/Order/990', legacyId: '990', name: '#990', createdAt: '2026-09-20T10:00:00Z', total: 770, shipping: 70,
-  financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'], items: [{ title: 'طقم', variantId: 'v700', price: 700, quantity: 1, unitCost: '280' }],
+  financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'], items: [{ title: 'طقم', sku: 'TQ-1', price: 700, quantity: 1 }],
   tags: ['deposit-300', 'shipped'], depositWallet: 'vodafone_cash', ...over,
 });
 const order1001 = (over = {}) => ({
@@ -35,6 +35,22 @@ const order1003 = (over = {}) => ({
 });
 
 module.exports = async function booksTests(test) {
+  await test('shopify: payment methods, paid date (last successful sale) and deposit wallet come with the order', () => {
+    const { normalizeOrder } = require('../src/main/shopify');
+    const o = normalizeOrder({
+      id: 'gid://shopify/Order/1', legacyResourceId: '1', name: '#1', lineItems: { nodes: [] },
+      paymentGatewayNames: ['InstaPay'], depositWallet: { value: 'bank' },
+      transactions: [
+        { kind: 'SALE', status: 'FAILURE', processedAt: '2026-10-09T10:00:00Z' },
+        { kind: 'SALE', status: 'SUCCESS', processedAt: '2026-10-08T10:00:00Z' },
+        { kind: 'REFUND', status: 'SUCCESS', processedAt: '2026-10-10T10:00:00Z' },
+      ],
+    });
+    assert.deepStrictEqual([o.gateways, o.paidAt, o.depositWallet], [['InstaPay'], '2026-10-08T10:00:00Z', 'bank']);
+    const s = require('../src/main/shopify').ORDER_FIELDS;
+    assert.ok(!/inventoryItem|unitCost/.test(s), 'the order sync never asks for costs (that needs another permission)');
+  });
+
   console.log('\nAccounting: the books service end to end on PGlite (worked examples through Supabase)');
   let fake = null;
   await test('books e2e: fake Supabase with the real migrations', async () => {
@@ -49,7 +65,13 @@ module.exports = async function booksTests(test) {
   const settings = { load: () => ({ ...s }), saveInternal: (p) => { s = { ...s, ...p }; } };
   const acct = new Accounting({ settings, dirs: { userData: dir, documents: dir }, fetchImpl: fake.fetchImpl, lookup: fake.lookup, now: clock });
   let orders = [];
-  const mkBooks = () => new Books({ accounting: acct, getOrders: () => orders, userData: dir, now: clock });
+  // Shopify's cost comes from a separate query (it needs read_products); only #990's piece has one.
+  const shop = { calls: 0, refuse: false, async lineItemCosts(ids) {
+    this.calls++;
+    if (this.refuse) throw new Error('Access denied for inventoryItem field');
+    return new Map(ids.map((id) => [id, id.endsWith('/990') ? [{ variantId: 'v700', unitCost: '280.00' }] : [{ variantId: id.endsWith('/1003') ? 'v500' : 'v600', unitCost: null }]]));
+  } };
+  const mkBooks = () => new Books({ accounting: acct, getOrders: () => orders, userData: dir, now: clock, getShopify: () => shop });
   let books = mkBooks();
   const entries = async () => acct.client.selectAll('journal_entries', `org_id=eq.${acct.orgId()}&order=entry_no`);
   const keys = async () => (await entries()).map((e) => e.idempotency_key).filter(Boolean);
@@ -71,6 +93,9 @@ module.exports = async function booksTests(test) {
       const pre = await books.openingPrefill('2026-10-01');
       assert.deepStrictEqual(pre.deposits, [{ id: '990', name: '#990', amount: '300', paid: false }]);
       eq(pre.inTransit, 280, 'Shopify cost of the piece with Black Horse');
+      const calls = shop.calls;
+      await books.openingPrefill('2026-10-01');
+      assert.strictEqual(shop.calls, calls, 'costs are fetched once per order version');
       await assert.rejects(() => books.postOpening({ booksStart: '2026-10-01', deposits: pre.deposits }), /رصيد واحد على الأقل/);
       assert.strictEqual((await entries()).length, 0, 'nothing posted when the opening is refused');
       const r = await books.postOpening({ booksStart: '2026-10-01', cash: '5000', inventory: money(1000).plus(pre.inTransit).toString(), deposits: pre.deposits });
@@ -201,6 +226,17 @@ module.exports = async function booksTests(test) {
       const rent = (await entries()).filter((e) => /^recurring:/.test(e.idempotency_key || ''));
       assert.deepStrictEqual(rent.map((e) => e.entry_date), ['2026-11-01']);
       await assert.rejects(() => books.saveRecurring({ name: 'x', category: 'nope', amount: '1', paidFrom: 'cash' }), /نوع المصروف/);
+    });
+
+    await test('books e2e: Shopify refusing the cost query does not stop posting; the costs screen says why', async () => {
+      shop.refuse = true;
+      const b2 = new Books({ accounting: acct, getOrders: () => [order1001({ id: 'gid://shopify/Order/1010', legacyId: '1010', name: '#1010', updatedAt: 'x' })], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books2-')), now: clock, getShopify: () => shop });
+      const r = await b2.postOrders();
+      assert.strictEqual(r.queued, 1, 'the deposit still posts');
+      const pl = await b2.productList();
+      assert.match(pl.shopifyError, /Access denied/);
+      assert.ok(pl.products.some((p) => p.ref === 'v600' && p.satrCost === '250'), 'variant ids cached earlier are unknown here; Satr cost list still listed');
+      shop.refuse = false;
     });
 
     await test('books e2e: every report runs and the books still balance', async () => {
