@@ -787,7 +787,7 @@ const rawOrder = (over = {}) => ({
   I.setDictionary(EN, EN.HTML);
   await test('every t() string has an English entry, with the same {placeholders}', () => {
     const keys = new Set();
-    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js']) {
+    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js', 'src/main/books.js']) {
       const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
       for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
     }
@@ -816,6 +816,15 @@ const rawOrder = (over = {}) => ({
       assert.deepStrictEqual(texts.filter((k) => !norm.has(k)), [], id);
     }
   });
+  await test('every Arabic text in the posting rules, report tables and books service has an English entry', () => {
+    const norm = new Set(Object.keys(EN).map(I.norm));
+    const rules = fs.readFileSync(path.join(ROOT, 'src/accounting/rules.js'), 'utf8');
+    // without Meta's column-name synonyms (they match file headers, they are not interface text)
+    const rulesUi = rules.slice(0, rules.indexOf('const META_DAY')) + rules.slice(rules.indexOf('function parseMetaSpend'));
+    const src = rulesUi + ['src/accounting/tables.js', 'src/main/books.js'].map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+    const lits = [...src.matchAll(/'([^'\n]*[؀-ۿ][^'\n]*)'/g)].map((m) => m[1]).filter((k) => !/=>|[\\|]/.test(k));
+    assert.deepStrictEqual([...new Set(lits)].filter((k) => !norm.has(I.norm(k))), []);
+  });
   await test('errors follow the language; WhatsApp message and label stay Arabic', async () => {
     I.setLang('en');
     assert.strictEqual(I.t('{name} (اتصدّر قبل كده)', { name: '#1' }), '#1 (already exported)');
@@ -841,6 +850,7 @@ const rawOrder = (over = {}) => ({
 
   await require('./rules-tests')(test);
   await require('./accounting-tests')(test);
+  await require('./books-tests')(test);
 
   // ---- Database (supabase/migrations on an in-memory Postgres via PGlite; never a real project) ----
   console.log('\nDatabase (PGlite):');

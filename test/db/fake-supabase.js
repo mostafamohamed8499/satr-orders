@@ -47,22 +47,28 @@ async function startFakeSupabase() {
 
   async function rpc(tx, fn, args) {
     const { rows } = await tx.query(
-      `select p.proargnames as names, p.proargtypes::oid[]::regtype[]::text[] as types, p.prorettype::regtype::text as ret
+      `select p.proargnames as names, p.proargtypes::oid[]::regtype[]::text[] as types, p.prorettype::regtype::text as ret, p.proretset as set
          from pg_proc p where p.proname = $1 and p.pronamespace = 'public'::regnamespace`, [fn]);
     if (rows.length !== 1) return json(404, { code: 'PGRST202', message: `function public.${fn} not found` });
-    const { names, types, ret } = rows[0];
+    const { names, types, ret, set } = rows[0];
+    // PostgREST takes a JSON array for an array argument.
+    const pgArray = (v) => `{${v.map((x) => (x === null ? 'NULL' : `"${String(x).replace(/["\\]/g, '\\$&')}"`)).join(',')}}`;
     const params = [];
     const parts = Object.keys(args).map((k) => {
       const i = (names || []).indexOf(k);
       if (i < 0) throw Object.assign(new Error(`unknown argument ${k} for ${fn}`), { code: 'PGRST202' });
       const v = args[k];
-      params.push(v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
+      params.push(v === null || v === undefined ? null : Array.isArray(v) && types[i].endsWith('[]') ? pgArray(v) : typeof v === 'object' ? JSON.stringify(v) : String(v));
       return `${ident(k)} => $${params.length}::${types[i]}`;
     });
     const call = `public.${ident(fn)}(${parts.join(', ')})`;
     if (ret === 'void') {
       await tx.query(`select ${call}`, params);
       return json(200, null);
+    }
+    if (set) {
+      const r = await tx.query(`select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb)::text as j from ${call} t`, params);
+      return new Response(r.rows[0].j, { status: 200 });
     }
     const r = await tx.query(`select to_jsonb(${call})::text as j`, params);
     return new Response(r.rows[0].j, { status: 200 });

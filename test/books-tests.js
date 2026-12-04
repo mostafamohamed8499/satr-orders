@@ -1,0 +1,232 @@
+/* The books service (src/main/books.js) end to end on the real migrations (PGlite): the worked
+ * examples of docs/ACCOUNTING_RULES.md §5 posted through Supabase from synced orders, the same
+ * sync twice = the same entries, closed months, reversal (refund after a forfeit), settlement,
+ * expenses, suppliers, partners, Meta import, stock count, recurring expenses and every report.
+ * Dates are in autumn 2026 so a month can really be closed (close_period checks the real date).
+ * Called from test/run-tests.js. */
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { money } = require('../src/accounting/money');
+const { Accounting } = require('../src/main/accounting');
+const { Books } = require('../src/main/books');
+
+const eq = (a, b, msg) => assert.strictEqual(money(a).toString(), money(b).toString(), msg);
+const parseAmount = (v) => { const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+const COST = new Map([['v600', '250'], ['v700', '280'], ['v500', '200']]);
+
+// §5 example 4 (crosses the start date 2026-10-01) and example 1 (deposit, COD), plus a refused order.
+const order990 = (over = {}) => ({
+  id: 'gid://shopify/Order/990', legacyId: '990', name: '#990', createdAt: '2026-09-20T10:00:00Z', total: 770, shipping: 70,
+  financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'], items: [{ title: 'طقم', variantId: 'v700', price: 700, quantity: 1, unitCost: '280' }],
+  tags: ['deposit-300', 'shipped'], depositWallet: 'vodafone_cash', ...over,
+});
+const order1001 = (over = {}) => ({
+  id: 'gid://shopify/Order/1001', legacyId: '1001', name: '#1001', createdAt: '2026-10-08T10:00:00Z', total: 1270, shipping: 70,
+  financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'], items: [{ title: 'خمار', variantId: 'v600', price: 600, quantity: 2 }],
+  tags: ['deposit-400'], depositWallet: 'vodafone_cash', ...over,
+});
+const order1003 = (over = {}) => ({
+  id: 'gid://shopify/Order/1003', legacyId: '1003', name: '#1003', createdAt: '2026-10-09T10:00:00Z', total: 570, shipping: 70,
+  financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'], items: [{ title: 'شال', variantId: 'v500', price: 500, quantity: 1 }],
+  tags: ['deposit-200', 'shipped'], depositWallet: 'vodafone_cash', ...over,
+});
+
+module.exports = async function booksTests(test) {
+  console.log('\nAccounting: the books service end to end on PGlite (worked examples through Supabase)');
+  let fake = null;
+  await test('books e2e: fake Supabase with the real migrations', async () => {
+    fake = await require('./db/fake-supabase').startFakeSupabase();
+  });
+  if (!fake) return;
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books-'));
+  let now = Date.parse('2026-10-03T12:00:00Z');
+  const clock = () => now;
+  let s = { supabaseUrl: fake.url, supabaseAnonKey: fake.anonKey, supabaseSession: '', acctOrgId: '', acctShopName: '', acctLastBackup: '', acctLastPing: 0, backupDir: path.join(dir, 'b') };
+  const settings = { load: () => ({ ...s }), saveInternal: (p) => { s = { ...s, ...p }; } };
+  const acct = new Accounting({ settings, dirs: { userData: dir, documents: dir }, fetchImpl: fake.fetchImpl, lookup: fake.lookup, now: clock });
+  let orders = [];
+  const mkBooks = () => new Books({ accounting: acct, getOrders: () => orders, userData: dir, now: clock });
+  let books = mkBooks();
+  const entries = async () => acct.client.selectAll('journal_entries', `org_id=eq.${acct.orgId()}&order=entry_no`);
+  const keys = async () => (await entries()).map((e) => e.idempotency_key).filter(Boolean);
+  let supplier = null;
+
+  try {
+    await test('books e2e: nothing is posted before the books start and the opening balances', async () => {
+      await fake.addUser('books@satr.test');
+      await acct.signIn('books@satr.test', fake.password);
+      orders = [order990(), order1001(), order1003()];
+      const r = await books.postOrders();
+      assert.match(r.blocked, /بداية الدفاتر/);
+      await books.setBooksStart('2026-10-01');
+      assert.match((await books.postOrders()).blocked, /الأرصدة الافتتاحية/);
+      assert.strictEqual((await entries()).length, 0);
+    });
+
+    await test('books e2e: opening — per-order deposit (example 4) and in-transit stock prefilled from the orders', async () => {
+      const pre = await books.openingPrefill('2026-10-01');
+      assert.deepStrictEqual(pre.deposits, [{ id: '990', name: '#990', amount: '300', paid: false }]);
+      eq(pre.inTransit, 280, 'Shopify cost of the piece with Black Horse');
+      await assert.rejects(() => books.postOpening({ booksStart: '2026-10-01', deposits: pre.deposits }), /رصيد واحد على الأقل/);
+      assert.strictEqual((await entries()).length, 0, 'nothing posted when the opening is refused');
+      const r = await books.postOpening({ booksStart: '2026-10-01', cash: '5000', inventory: money(1000).plus(pre.inTransit).toString(), deposits: pre.deposits });
+      assert.ok(r.id && r.deposits === 1);
+      assert.ok((await books.info()).openingPosted);
+      assert.deepStrictEqual(await keys(), ['order:990:opening_deposit']);
+      await assert.rejects(() => books.postOpening({ booksStart: '2026-10-01', cash: '1' }), /متسجّلة قبل كده/);
+    });
+
+    await test('books e2e: sync posts the deposits; the same sync again adds nothing (idempotency)', async () => {
+      now = Date.parse('2026-10-10T12:00:00Z');
+      const r = await books.postOrders();
+      assert.strictEqual(r.queued, 2);
+      assert.deepStrictEqual((await keys()).sort(), ['order:1001:deposit:400', 'order:1003:deposit:200', 'order:990:opening_deposit']);
+      const before = (await entries()).length;
+      assert.strictEqual((await books.postOrders()).queued, 0);
+      assert.strictEqual((await entries()).length, before);
+      assert.strictEqual(books.listReviews().length, 0, 'the opening deposit covers #990: no review');
+    });
+
+    await test('books e2e: delivery (examples 1 and 4), refusal and the statement; amounts as in the file', async () => {
+      now = Date.parse('2026-10-15T12:00:00Z');
+      orders = [
+        order990({ tags: ['deposit-300', 'shipped', 'delivered'], deliveredAt: '2026-10-05T10:00:00Z' }),
+        order1001({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2026-10-12T09:00:00Z' }),
+        order1003({ tags: ['deposit-200', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2026-10-13T12:00:00Z' }),
+      ];
+      await books.saveCost('v600', 'خمار', '250');
+      await books.saveCost('v500', 'شال', '200');
+      const r = await books.postOrders();
+      assert.strictEqual(r.queued, 5, '2 × (delivery + cost) and one forfeit');
+      const s1 = await books.settle({ ref: 'BH-1', day: '2026-10-15', wallet: 'bank', received: '796', shippingFees: '65', codFees: '9', feeColumns: true });
+      assert.strictEqual(s1.entries, 2);
+      const n = (await entries()).length;
+      await books.settle({ ref: 'BH-1', day: '2026-10-15', wallet: 'bank', received: '796', shippingFees: '65', codFees: '9', feeColumns: true });
+      assert.strictEqual((await books.postOrders()).queued, 0);
+      assert.strictEqual((await entries()).length, n, 'the same statement and sync again: no new entries');
+      const o = await books.overview();
+      eq(o.courier, 470, 'example 4: Black Horse owes only the real COD of #990');
+      eq(o.deposits, 0, 'every order cleared its own deposit');
+      eq(o.wallets.vodafone_cash, 600); eq(o.wallets.bank, 796); eq(o.wallets.cash, 5000);
+      eq(o.inventory, 500, '1,280 opening − 280 − 500');
+      const inc = await books.report('income', '2026-10-01', '2026-10-31');
+      eq(inc.netProfit, 1386, 'example 1: 696 + example 4: 490 + kept deposit 200');
+      const tb = await books.report('tb', null, '2026-10-31');
+      assert.ok(tb.balanced, 'trial balance balances');
+      assert.ok((await books.report('bs', null, '2026-10-31')).balanced, 'balance sheet balances');
+    });
+
+    await test('books e2e: «رجّعت العربون» after a forfeit reverses it, then refunds; once only', async () => {
+      now = Date.parse('2026-10-20T12:00:00Z');
+      const r = await books.action('refund', { orderId: '1003', wallet: 'vodafone_cash', day: '2026-10-20' });
+      assert.strictEqual(r.sent, 2);
+      const all = await entries();
+      assert.strictEqual(all.find((e) => e.idempotency_key === 'order:1003:forfeit').status, 'reversed');
+      assert.ok(all.some((e) => e.idempotency_key === 'order:1003:refund'));
+      const o = await books.overview();
+      eq(o.wallets.vodafone_cash, 400); eq(o.deposits, 0);
+      eq((await books.report('income', '2026-10-01', '2026-10-31')).netProfit, 1186);
+      await assert.rejects(() => books.action('refund', { orderId: '1003', wallet: 'vodafone_cash' }), /مفيش عربون/);
+      assert.strictEqual((await books.postOrders()).queued, 0, 'the sync does not forfeit it again');
+    });
+
+    await test('books e2e: closed month — a late October delivery is not posted; it waits in «محتاج مراجعة»', async () => {
+      now = Date.parse('2026-11-10T12:00:00Z');
+      await books.closeMonth('2026-10');
+      assert.strictEqual((await books.info(true)).closedThrough, '2026-10-31');
+      orders.push(order1001({ id: 'gid://shopify/Order/1004', legacyId: '1004', name: '#1004', tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2026-10-25T09:00:00Z', createdAt: '2026-10-20T10:00:00Z' }));
+      const n = (await entries()).length;
+      await books.postOrders();
+      const rv = books.listReviews();
+      assert.ok(rv.some((x) => x.reason === 'الشهر مقفول' && x.order === '#1004'));
+      const added = (await entries()).slice(n);
+      assert.deepStrictEqual(added.map((e) => [e.source_type, e.entry_date]), [['order_deposit', '2026-11-10']], 'the deposit is dated the day it is seen; the October delivery is not posted');
+      // Saved on disk: a new service sees them; dismissing hides one for good.
+      books = mkBooks();
+      const one = books.listReviews().find((x) => x.reason === 'الشهر مقفول');
+      assert.ok(one);
+      books.dismissReview(one.key);
+      await books.postOrders();
+      assert.ok(!books.listReviews().some((x) => x.key === one.key));
+      await assert.rejects(() => books.reopenMonth('2026-10', ''), /سبب/);
+    });
+
+    await test('books e2e: expenses, supplier on credit, partner capital, transfer, stock count', async () => {
+      await books.action('expense', { day: '2026-11-05', category: 'packaging', amount: '٣٠٠', paidFrom: 'cash', note: 'أكياس' });
+      supplier = await books.createSupplier('ورشة الخياطة');
+      const sup = (await books.listSuppliers()).find((x) => x.id === supplier || x.name === 'ورشة الخياطة');
+      await books.action('supplierPurchase', { day: '2026-11-05', accountId: sup.account_id, amount: '1000', category: 'tailoring' });
+      await books.action('supplierPayment', { day: '2026-11-06', accountId: sup.account_id, wallet: 'bank', amount: '400' });
+      await books.createPartner('مصطفى', 100);
+      const partner = (await books.listPartners())[0];
+      await books.action('partner', { day: '2026-11-06', partnerKind: 'capital', accountId: partner.capital_account_id, wallet: 'cash', amount: '2000' });
+      await books.action('transfer', { day: '2026-11-07', from: 'cash', to: 'bank', amount: '1000', fee: '5' });
+      const o = await books.overview();
+      eq(o.suppliers.find((x) => x.account_id === sup.account_id).balance, 600);
+      eq(o.partners[0].capital, 2000);
+      eq(o.wallets.cash, 5000 - 300 + 2000 - 1005, 'the transfer fee leaves the sending wallet');
+      eq(o.wallets.bank, 796 - 400 + 1000);
+      eq(o.inventory, 1500, '500 + 1,000 tailoring');
+      const sc = await books.action('stockCount', { day: '2026-11-08', counted: '1450' });
+      assert.ok(sc.id);
+      eq((await books.overview()).inventory, 1450);
+      assert.deepStrictEqual(await books.action('stockCount', { day: '2026-11-09', counted: '1450' }), { same: true });
+      await assert.rejects(() => books.action('expense', { day: '2026-11-05', category: 'packaging', amount: '0', paidFrom: 'cash' }), /أكبر من صفر/);
+      await assert.rejects(() => books.action('expense', { day: '2026-10-30', category: 'packaging', amount: '5', paidFrom: 'cash' }), /قاعدة البيانات رفضت/, 'closed month refused by the database');
+      for (const f of acct.status().failed) acct.dismissFailed(f.id);
+    });
+
+    await test('books e2e: Meta ads file — posted per day on the card; same file again adds nothing; a changed day is reversed and reposted', async () => {
+      const file = [['Day', 'Campaign name', 'Amount spent (EGP)'], ['2026-11-01', 'A', '100.50'], ['2026-11-02', 'A', '50'], ['2026-10-20', 'A', '9']];
+      const r1 = await books.importMeta(file, parseAmount);
+      assert.deepStrictEqual([r1.posted, r1.reversed], [2, 0]);
+      assert.ok(r1.rows.find((x) => x.day === '2026-10-20').status === 'closed');
+      const r2 = await books.importMeta(file, parseAmount);
+      assert.deepStrictEqual([r2.posted, r2.reversed], [0, 0]);
+      file[2][2] = '60';
+      const r3 = await books.importMeta(file, parseAmount);
+      assert.deepStrictEqual([r3.posted, r3.reversed], [1, 1]);
+      eq((await books.overview()).card, 160.5);
+      await assert.rejects(() => books.importMeta([['x', 'y']], parseAmount), /عمود/);
+    });
+
+    await test('books e2e: a recurring expense posts once a month, never into a closed month', async () => {
+      await books.saveRecurring({ name: 'إيجار', category: 'rent', amount: '3000', paidFrom: 'bank', dayOfMonth: 1, startMonth: '2026-10' });
+      assert.strictEqual(await books.postRecurringDue(), 1, 'November only: October is closed');
+      await books.postRecurringDue();
+      const rent = (await entries()).filter((e) => /^recurring:/.test(e.idempotency_key || ''));
+      assert.deepStrictEqual(rent.map((e) => e.entry_date), ['2026-11-01']);
+      await assert.rejects(() => books.saveRecurring({ name: 'x', category: 'nope', amount: '1', paidFrom: 'cash' }), /نوع المصروف/);
+    });
+
+    await test('books e2e: every report runs and the books still balance', async () => {
+      for (const k of ['pl', 'income', 'bs', 'tb', 'cash', 'products', 'ads']) {
+        const r = await books.report(k, '2026-10-01', '2026-11-30');
+        assert.ok(r.title && Array.isArray(r.headers) && Array.isArray(r.rows), k);
+      }
+      assert.ok((await books.report('tb', null, '2026-11-30')).balanced);
+      assert.ok((await books.report('bs', null, '2026-11-30')).balanced);
+      const products = await books.report('products', '2026-10-01', '2026-10-31');
+      const khimar = products.rows.find((r) => r[0] === 'خمار');
+      assert.ok(khimar, 'product names come from the cost list');
+      eq(khimar[1], 1200); eq(khimar[2], 500);
+      const cash = (await books.listAccounts()).find((a) => a.code === '1110');
+      const gl = await books.report('gl', '2026-10-01', '2026-11-30', { accountId: cash.id });
+      assert.ok(gl.rows.length >= 3 && gl.subtitle.includes('1110'));
+      await assert.rejects(() => books.report('gl', null, '2026-11-30'), /اختار الحساب/);
+      const [ar, en] = await books.reportBoth('bs', null, '2026-11-30');
+      assert.deepStrictEqual([ar.title, en.title, en.headers], ['الميزانية', 'Balance sheet', ['Item', 'Amount']]);
+      assert.ok(en.rows.some((r) => r[0] === '  Cash'), 'account names in English, indent kept');
+      assert.ok(en.rows.some((r) => r[0] === 'Total assets'));
+      const pl = await books.report('pl', '2026-10-01', '2026-11-30');
+      assert.deepStrictEqual(pl.headers.slice(1, 3), ['2026-10', '2026-11']);
+    });
+  } finally {
+    await fake.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+};

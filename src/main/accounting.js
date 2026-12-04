@@ -215,6 +215,28 @@ class Accounting extends EventEmitter {
     return this.sendQueued(item.id);
   }
 
+  /** Queue an entry without sending it yet (the caller flushes once for a batch). */
+  enqueue(draft, label = '') {
+    const v = core.validateEntry({ ...draft, idempotencyKey: draft.idempotencyKey || `app:${require('crypto').randomUUID()}` });
+    if (!v.ok) throw new Error(t('القيد مش سليم: {error}', { error: v.errors.map((x) => x.message).join('; ') }));
+    return this.queue.add('post', core.toPostJournalEntryArgs(this.orgId(), v.entry), label || v.entry.description);
+  }
+
+  enqueueReverse(entryId, date, reason, label = '') {
+    return this.queue.add('reverse', { p_entry_id: entryId, p_date: date || null, p_reason: reason || null }, label);
+  }
+
+  /** Posts still waiting in the queue, shaped like order_ledger rows' entries (for planning). */
+  queuedEntries() {
+    return this.queue.items.filter((i) => i.op === 'post').map((i) => ({
+      id: `queued:${i.id}`,
+      idempotency_key: i.args.p_entry.idempotency_key,
+      status: 'posted',
+      source_type: i.args.p_entry.source_type,
+      lines: i.args.p_lines.map((l) => ({ account_key: l.account_key || null, debit: l.debit, credit: l.credit, order_ref: l.order_ref || null })),
+    }));
+  }
+
   async reverseEntry(entryId, date, reason, label = '') {
     const item = this.queue.add('reverse', { p_entry_id: entryId, p_date: date || null, p_reason: reason || null }, label);
     return this.sendQueued(item.id);

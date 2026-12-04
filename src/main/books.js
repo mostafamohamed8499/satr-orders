@@ -1,0 +1,591 @@
+/* The books in the main process: automatic entries from orders (run after each Shopify sync),
+ * settlements, expenses, suppliers, partners, product costs, Meta ad spend, opening balances,
+ * period locking and reports. Rules come from src/accounting/rules.js (docs/ACCOUNTING_RULES.md);
+ * this file only gathers the facts, posts through the offline queue, and keeps the
+ * «محتاج مراجعة» list (on disk, per device). Every Supabase call goes through Accounting. */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const R = require('../accounting/rules');
+const T = require('../accounting/tables');
+const { money, ZERO } = require('../accounting/money');
+const I = require('../shared/i18n');
+const EN = require('../shared/strings-en');
+
+const { t } = I;
+const EN_NORM = new Map(Object.entries(EN).filter(([, v]) => typeof v === 'string').map(([k, v]) => [I.norm(k), v]));
+
+/** A report table in English: labels with an exact English entry are swapped (indent kept). */
+function translateTable(tbl, en) {
+  if (!en) return tbl;
+  const tr = (x) => {
+    if (typeof x !== 'string') return x;
+    const hit = EN_NORM.get(I.norm(x));
+    return hit == null ? x : /^\s*/.exec(x)[0] + hit;
+  };
+  return { ...tbl, title: tr(tbl.title), headers: tbl.headers.map(tr), rows: tbl.rows.map((r) => r.map(tr)), totals: (tbl.totals || []).map(tr) };
+}
+
+const DEFAULT_GATEWAYS = Object.freeze({ instapay: 'bank', 'bank transfer': 'bank', 'bank deposit': 'bank', 'vodafone cash': 'vodafone_cash', cash: 'cash' });
+const CHUNK = 200;
+const uuid = () => crypto.randomUUID();
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const needDay = (d) => { if (!DAY.test(String(d || ''))) throw new Error(t('التاريخ غلط')); return d; };
+const needAmount = (v) => {
+  let m;
+  try { m = money(v); } catch { throw new Error(t('المبلغ غلط')); }
+  if (!m.gt(0)) throw new Error(t('المبلغ لازم يكون أكبر من صفر'));
+  return m.toString();
+};
+/** Messages thrown by rules.js are Arabic interface text: translate them. */
+const tr = (fn) => { try { return fn(); } catch (e) { throw new Error(t(e.message)); } };
+
+class Books {
+  /** accounting: Accounting; getOrders(): the synced orders; userData: folder for the review list. */
+  constructor({ accounting, getOrders, userData, now }) {
+    this.acct = accounting;
+    this.getOrders = getOrders || (() => []);
+    this.now = now || (() => Date.now());
+    this.file = path.join(userData, 'accounting-reviews.json');
+    this.reviews = new Map();
+    this.dismissed = new Set();
+    this.infoCache = null;
+    this.costCache = null;
+    this.running = null;
+    this.lastRun = null;
+    this.load();
+  }
+
+  // ─── Review list («محتاج مراجعة») ──────────────────────────────────────────
+
+  load() {
+    try {
+      const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      for (const r of d.reviews || []) this.reviews.set(r.key, r);
+      for (const k of d.dismissed || []) this.dismissed.add(k);
+    } catch { /* none yet */ }
+  }
+
+  save() {
+    try {
+      const tmp = this.file + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ reviews: [...this.reviews.values()], dismissed: [...this.dismissed] }, null, 1));
+      fs.renameSync(tmp, this.file);
+    } catch (e) { console.error('review list not saved:', e.message); }
+  }
+
+  /** Replace the order's reviews with what the last planning pass said. */
+  setOrderReviews(orderId, list) {
+    for (const k of [...this.reviews.keys()]) if (k.startsWith(`order:${orderId}:`)) this.reviews.delete(k);
+    this.addReviews(list, false);
+  }
+
+  addReviews(list, persist = true) {
+    const at = new Date(this.now()).toISOString();
+    for (const r of list) if (!this.dismissed.has(r.key)) this.reviews.set(r.key, { at, ...this.reviews.get(r.key), ...r });
+    if (persist) this.save();
+  }
+
+  listReviews() {
+    return [...this.reviews.values()].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  }
+
+  dismissReview(key) {
+    this.reviews.delete(key);
+    this.dismissed.add(key);
+    this.save();
+    this.acct.emit('status', this.acct.status());
+    return this.listReviews();
+  }
+
+  // ─── Facts from Supabase ───────────────────────────────────────────────────
+
+  org() { return this.acct.orgId(); }
+  today() { return R.cairoDay(new Date(this.now())); }
+
+  /** Books start, closed months, whether the opening balances are in. Cached a minute. */
+  async info(force = false) {
+    if (!force && this.infoCache && this.now() - this.infoCache.at < 60000) return this.infoCache.v;
+    const c = this.acct.client;
+    const org = this.org();
+    const [orgs, periods, opening] = await Promise.all([
+      c.rest('GET', `organizations?select=id,books_start_date,timezone&id=eq.${org}`),
+      c.rest('GET', `fiscal_periods?select=start_date,end_date,status&org_id=eq.${org}&order=start_date`),
+      c.rest('GET', `journal_entries?select=id,entry_date&org_id=eq.${org}&source_type=eq.opening_balance&status=eq.posted`),
+    ]);
+    const closed = periods.filter((p) => p.status === 'closed');
+    const v = {
+      booksStart: (orgs[0] && orgs[0].books_start_date) || '',
+      closedThrough: closed.map((p) => p.end_date).sort().pop() || '',
+      periods: periods.map((p) => ({ month: String(p.start_date).slice(0, 7), status: p.status })),
+      openingPosted: opening.length > 0,
+      openingId: opening[0] ? opening[0].id : null,
+    };
+    this.infoCache = { at: this.now(), v };
+    return v;
+  }
+
+  async costs(force = false) {
+    if (!force && this.costCache && this.now() - this.costCache.at < 60000) return this.costCache.v;
+    const rows = await this.acct.client.selectAll('product_costs', `org_id=eq.${this.org()}`);
+    const v = new Map(rows.map((r) => [String(r.variant_ref), r]));
+    this.costCache = { at: this.now(), v };
+    return v;
+  }
+
+  /** Cost of one order line: Shopify's Cost field first, else Satr's product-costs screen. */
+  costOf(costs) {
+    return (i) => {
+      if (i.unitCost != null && i.unitCost !== '' && money(i.unitCost).gt(0)) return money(i.unitCost);
+      const local = costs.get(String(i.variantId || ''));
+      return local ? money(local.cost) : null;
+    };
+  }
+
+  settings() { return this.acct.settings.load(); }
+
+  gatewayWallets() {
+    const custom = this.settings().acctGatewayWallets || {};
+    const out = { ...DEFAULT_GATEWAYS };
+    for (const [k, v] of Object.entries(custom)) out[String(k).trim().toLowerCase()] = v;
+    return out;
+  }
+
+  async ctx() {
+    const [info, costs] = await Promise.all([this.info(), this.costs()]);
+    return {
+      info,
+      booksStart: info.booksStart,
+      today: this.today(),
+      closedThrough: info.closedThrough,
+      gatewayWallets: this.gatewayWallets(),
+      defaultWallet: this.settings().acctDefaultWallet || 'vodafone_cash',
+      costOf: this.costOf(costs),
+    };
+  }
+
+  /** order_ledger rows → per-order state, plus what's still queued on this device. */
+  async ledgerFor(refs) {
+    return R.orderStates(await this.ledgerEntries(refs));
+  }
+
+  /** The entries touching these orders (posted on Supabase or still queued here). */
+  async ledgerEntries(refs) {
+    const entries = new Map();
+    for (let i = 0; i < refs.length; i += CHUNK) {
+      const rows = await this.acct.client.rpc('order_ledger', { p_org: this.org(), p_refs: refs.slice(i, i + CHUNK) });
+      for (const r of rows || []) {
+        if (!entries.has(r.entry_id)) entries.set(r.entry_id, { id: r.entry_id, idempotency_key: r.idempotency_key, status: r.status, source_type: r.source_type, lines: [] });
+        entries.get(r.entry_id).lines.push({ account_key: r.account_key, debit: r.debit, credit: r.credit, order_ref: r.order_ref });
+      }
+    }
+    const known = new Set([...entries.values()].map((e) => e.idempotency_key).filter(Boolean));
+    const queued = this.acct.queuedEntries().filter((e) => !known.has(e.idempotency_key));
+    return [...entries.values(), ...queued];
+  }
+
+  ready() {
+    const st = this.acct.status();
+    return st.signedIn && st.orgId && st.state === 'ok';
+  }
+
+  // ─── Automatic entries from orders (س1 … س13) ──────────────────────────────
+
+  /** Why automatic posting is off right now (interface text), or '' when it runs. */
+  async autoBlocker() {
+    if (!this.ready()) return t('الحسابات مش متوصّلة');
+    const info = await this.info();
+    if (!info.booksStart) return t('حدّد تاريخ بداية الدفاتر الأول');
+    if (!info.openingPosted) return t('الترحيل الأوتوماتيك هيبدأ بعد ما تسجّل الأرصدة الافتتاحية');
+    return '';
+  }
+
+  /** Plan and post the entries for these orders (default: every synced order). */
+  async postOrders(orders = null) {
+    if (this.running) return this.running;
+    this.running = (async () => {
+      try {
+        const blocker = await this.autoBlocker();
+        if (blocker) { this.lastRun = { at: this.now(), blocked: blocker }; return this.lastRun; }
+        const list = (orders || this.getOrders()).filter((o) => o && (o.legacyId || o.id));
+        const ctx = await this.ctx();
+        const states = await this.ledgerFor([...new Set(list.map((o) => String(o.legacyId)))]);
+        let queued = 0;
+        for (const o of list) {
+          const p = R.planOrder(o, states.get(String(o.legacyId)) || R.emptyState(), ctx);
+          for (const e of p.entries) { this.acct.enqueue(e, `${e.description}`); queued++; }
+          this.setOrderReviews(String(o.legacyId), p.reviews);
+        }
+        this.save();
+        if (queued) await this.acct.flush();
+        this.lastRun = { at: this.now(), queued, orders: list.length };
+        this.acct.emit('status', this.acct.status());
+        return this.lastRun;
+      } finally {
+        this.running = null;
+      }
+    })();
+    return this.running;
+  }
+
+  /** Recurring expenses that are due (س8): one entry per expense per month, posted once. */
+  async postRecurringDue() {
+    if (!this.ready()) return 0;
+    const info = await this.info();
+    if (!info.booksStart) return 0;
+    const rows = await this.acct.client.selectAll('recurring_expenses', `org_id=eq.${this.org()}&is_active=eq.true`);
+    const today = this.today();
+    let n = 0;
+    for (const r of rows) {
+      let m = String(r.start_month).slice(0, 7);
+      while (m <= today.slice(0, 7)) {
+        const day = `${m}-${String(r.day_of_month).padStart(2, '0')}`;
+        if (day <= today && day >= info.booksStart && !(info.closedThrough && day <= info.closedThrough)) {
+          this.acct.enqueue(R.expenseDraft({ day, category: r.category, amount: r.amount, paidFrom: r.paid_from, note: r.name, key: `recurring:${r.id}:${m}`, sourceType: 'recurring_expense' }), r.name);
+          n++;
+        }
+        const [y, mo] = m.split('-').map(Number);
+        m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
+      }
+    }
+    if (n) await this.acct.flush();
+    return n;
+  }
+
+  // ─── Settlement (س6) ───────────────────────────────────────────────────────
+
+  /**
+   * p = { ref, day, wallet, received, shippingFees, codFees, returnFees, feeColumns,
+   *       expectedCod, diffs: [{ orderId, order, diff }] }
+   */
+  async settle(p) {
+    needDay(p.day);
+    const entries = tr(() => R.planSettlement(p));
+    for (const e of entries) this.acct.enqueue(e, e.description);
+    const diffs = (p.diffs || []).filter((d) => Math.abs(Number(d.diff)) >= 0.01);
+    this.addReviews(diffs.map((d) => ({ key: `settlement:${p.ref}:diff:${d.orderId}`, reason: 'المحصّل مختلف عن التحصيل بتاع الأوردر', order: d.order, orderId: d.orderId, amount: String(d.diff) })));
+    const r = entries.length ? await this.acct.flush() : null;
+    return { entries: entries.length, sent: r ? r.sent.length : 0 };
+  }
+
+  // ─── Money in and out (س8–س12, س16, س7 refund, exchange) ──────────────────
+
+  /** One manual action from the screens. Returns { id } or { queued: true }. */
+  async action(kind, p = {}) {
+    const day = needDay(p.day || this.today());
+    const key = p.key || `app:${uuid()}`;
+    let draft;
+    switch (kind) {
+      case 'expense':
+        draft = tr(() => R.expenseDraft({ day, category: p.category, amount: needAmount(p.amount), paidFrom: p.paidFrom, note: p.note, key }));
+        break;
+      case 'supplierPurchase':
+        draft = tr(() => R.supplierPurchaseDraft({ day, supplierAccountId: p.accountId, amount: needAmount(p.amount), category: p.category || 'materials', note: p.note, key }));
+        break;
+      case 'supplierPayment':
+        draft = tr(() => R.supplierPaymentDraft({ day, supplierAccountId: p.accountId, wallet: p.wallet, amount: needAmount(p.amount), note: p.note, key }));
+        break;
+      case 'transfer':
+        draft = tr(() => R.transferDraft({ day, from: p.from, to: p.to, amount: needAmount(p.amount), fee: p.fee || 0, note: p.note, key }));
+        break;
+      case 'cardPayment':
+        draft = tr(() => R.cardPaymentDraft({ day, wallet: p.wallet, amount: needAmount(p.amount), note: p.note, key }));
+        break;
+      case 'courierPayment':
+        if (!R.WALLETS.includes(p.wallet)) throw new Error(t('اختار المحفظة'));
+        draft = R.courierPaymentDraft({ day, wallet: p.wallet, amount: needAmount(p.amount), key, note: p.note });
+        break;
+      case 'partner':
+        draft = tr(() => R.partnerDraft({ day, kind: p.partnerKind, accountId: p.accountId, wallet: p.wallet, amount: needAmount(p.amount), note: p.note, key }));
+        break;
+      case 'profitShare': {
+        const partners = (await this.listPartners()).filter((x) => x.is_active).map((x) => ({ capitalAccountId: x.capital_account_id, share: Number(x.share) }));
+        draft = tr(() => R.profitShareDraft({ day, year: p.year, profit: needAmount(p.profit), partners }));
+        break;
+      }
+      case 'stockCount': {
+        const bal = await this.balances(day);
+        draft = R.stockCountDraft({ day, counted: money(p.counted || 0).toString(), bookBalance: (bal.byKey.inventory || ZERO).toString() });
+        if (!draft) return { same: true };
+        break;
+      }
+      case 'refund':
+        return this.refund(p.orderId, p.wallet, day);
+      case 'exchange':
+        return this.exchange(p.orderId, p.toOrder, day);
+      case 'manual':
+        draft = { entryDate: day, description: String(p.note || ''), sourceType: 'manual', idempotencyKey: key, lines: (p.lines || []).map((l) => ({ account: { id: l.accountId }, debit: l.debit || '0', credit: l.credit || '0' })) };
+        break;
+      default:
+        throw new Error(t('إجراء مش معروف'));
+    }
+    this.acct.enqueue(draft, draft.description);
+    return this.acct.sendQueued(this.acct.queue.items[this.acct.queue.items.length - 1].id);
+  }
+
+  findOrder(ref) {
+    const r = String(ref || '').replace(/^#/, '').trim();
+    return this.getOrders().find((o) => String(o.legacyId) === r || String(o.name).replace(/^#/, '') === r);
+  }
+
+  /** س7 «رجّعت العربون»: reverse the forfeit (if any), then Dr deposits / Cr wallet. */
+  async refund(orderId, wallet, day) {
+    const o = this.findOrder(orderId);
+    if (!o) throw new Error(t('الأوردر مش موجود'));
+    const entries = await this.ledgerEntries([String(o.legacyId)]);
+    const st = R.orderStates(entries).get(String(o.legacyId)) || R.emptyState();
+    let held = st.prepaid;
+    const forfeit = entries.find((e) => e.idempotency_key === R.KEY.forfeit(o.legacyId) && e.status === 'posted');
+    if (forfeit) {
+      if (String(forfeit.id).startsWith('queued:')) throw new Error(t('استنى لما الحسابات تتبعت الأول وبعدين جرّب تاني'));
+      this.acct.enqueueReverse(forfeit.id, day, 'رجوع العربون للعميلة', `عكس مصادرة ${o.name}`);
+      held = held.plus(forfeitAmount(forfeit, o.legacyId));
+    }
+    if (!held.gt(0)) throw new Error(t('مفيش عربون متسجّل للأوردر ده'));
+    this.acct.enqueue(tr(() => R.refundDraft({ id: o.legacyId, name: o.name, amount: held.toString(), wallet, day })), `رجوع عربون ${o.name}`);
+    const r = await this.acct.flush();
+    this.reviews.delete(`order:${o.legacyId}:paid_refused`);
+    this.save();
+    return { sent: r.sent.length };
+  }
+
+  /** Exchange: move the deposit held on one order to the new order (Dr deposits old / Cr deposits new). */
+  async exchange(fromId, toRef, day) {
+    const from = this.findOrder(fromId);
+    const to = this.findOrder(toRef);
+    if (!from || !to) throw new Error(t('الأوردر مش موجود'));
+    if (String(from.legacyId) === String(to.legacyId)) throw new Error(t('اختار الأوردر الجديد'));
+    const st = (await this.ledgerFor([String(from.legacyId)])).get(String(from.legacyId)) || R.emptyState();
+    if (!st.prepaid.gt(0)) throw new Error(t('مفيش عربون متسجّل للأوردر ده'));
+    this.acct.enqueue({
+      entryDate: day, description: `نقل عربون ${from.name} ← ${to.name}`, sourceType: 'deposit_move', idempotencyKey: `order:${from.legacyId}:exchange`,
+      lines: [
+        { account: { key: 'customer_deposits' }, debit: st.prepaid.toString(), credit: '0', orderRef: String(from.legacyId) },
+        { account: { key: 'customer_deposits' }, debit: '0', credit: st.prepaid.toString(), orderRef: String(to.legacyId) },
+      ],
+    }, `نقل عربون ${from.name}`);
+    const r = await this.acct.flush();
+    this.dismissReview(`order:${from.legacyId}:exchange`);
+    return { sent: r.sent.length };
+  }
+
+  // ─── Meta ad spend (س11) ───────────────────────────────────────────────────
+
+  /** table: rows of cells (CSV or the first sheet). Returns the plan's rows and what was posted. */
+  async importMeta(table, parseAmount) {
+    const parsed = R.parseMetaSpend(table, parseAmount);
+    if (parsed.missing.length) throw new Error(t('مش لاقي عمود اليوم أو المبلغ المصروف في الملف'));
+    const info = await this.info(true);
+    if (!info.booksStart) throw new Error(t('حدّد تاريخ بداية الدفاتر الأول'));
+    const live = await this.acct.client.selectAll('journal_entries', `org_id=eq.${this.org()}&source_type=eq.meta_ads&status=eq.posted`);
+    const recorded = new Map(live.map((e) => [e.source_ref, { id: e.id, amount: String(e.idempotency_key).split(':').pop() }]));
+    const plan = R.planMetaSpend(parsed.days, { currency: parsed.currency, booksStart: info.booksStart, today: this.today(), closedThrough: info.closedThrough, recorded });
+    for (const r of plan.reverse) this.acct.enqueueReverse(r.id, r.day, 'ملف إعلانات جديد', `عكس إعلانات ${r.day}`);
+    for (const e of plan.post) this.acct.enqueue(e, e.description);
+    this.addReviews(plan.reviews);
+    if (plan.reverse.length || plan.post.length) await this.acct.flush();
+    return { rows: plan.rows, posted: plan.post.length, reversed: plan.reverse.length, currency: parsed.currency, errors: parsed.errors, reviews: plan.reviews.length };
+  }
+
+  // ─── Opening balances (س14) and period locking ─────────────────────────────
+
+  async setBooksStart(day) {
+    needDay(day);
+    await this.acct.client.rpc('update_books_settings', { p_org: this.org(), p_start_date: day, p_vat_enabled: false });
+    return this.info(true);
+  }
+
+  /** What to prefill: open orders' deposits and the in-transit cost, from the synced orders. */
+  async openingPrefill(booksStart) {
+    const costs = await this.costs(true);
+    return R.openingCandidates(this.getOrders(), needDay(booksStart), this.costOf(costs));
+  }
+
+  /**
+   * v = { booksStart, cash, vodafone_cash, bank, courier, inventory, card,
+   *       suppliers: [{ accountId, amount }], partners: [{ accountId, amount }],
+   *       deposits: [{ id, name, amount }] }
+   */
+  async postOpening(v) {
+    const day = needDay(v.booksStart);
+    const info = await this.info(true);
+    if (info.openingPosted) throw new Error(t('الأرصدة الافتتاحية متسجّلة قبل كده. لو عايز تغيّرها اعكس قيدها الأول من «القيود».'));
+    if (info.booksStart !== day) await this.setBooksStart(day);
+    const lines = R.openingLines(v);
+    if (!lines.length) throw new Error(t('اكتب رصيد واحد على الأقل (مثلاً الخزينة أو البنك)'));
+    const deposits = (v.deposits || []).filter((d) => money(d.amount || 0).gt(0));
+    for (const d of deposits) this.acct.enqueue(R.openingDepositDraft({ id: d.id, name: d.name, amount: money(d.amount).toString(), booksStart: day }), `عربون افتتاحي ${d.name}`);
+    if (deposits.length) {
+      const r = await this.acct.flush();
+      if (r.stoppedBy) throw new Error(t('مفيش اتصال. العرابين الافتتاحية محفوظة وهتتبعت لوحدها؛ سجّل الأرصدة تاني لما النت يرجع.'));
+    }
+    const id = await this.acct.client.rpc('post_opening_balances', {
+      p_org: this.org(), p_date: day,
+      p_lines: lines.map((l) => ({ ...(l.account.key ? { account_key: l.account.key } : { account_id: l.account.id }), debit: String(l.debit), credit: String(l.credit) })),
+    });
+    await this.info(true);
+    return { id, deposits: deposits.length };
+  }
+
+  async closeMonth(month) {
+    if (!/^\d{4}-\d{2}$/.test(String(month))) throw new Error(t('الشهر غلط'));
+    await this.acct.client.rpc('close_period', { p_org: this.org(), p_month: `${month}-01` });
+    return this.info(true);
+  }
+
+  async reopenMonth(month, reason) {
+    if (!/^\d{4}-\d{2}$/.test(String(month))) throw new Error(t('الشهر غلط'));
+    if (!String(reason || '').trim()) throw new Error(t('اكتب سبب فتح الشهر'));
+    await this.acct.client.rpc('reopen_period', { p_org: this.org(), p_month: `${month}-01`, p_reason: String(reason).trim() });
+    return this.info(true);
+  }
+
+  // ─── Lists: suppliers, partners, costs, recurring, accounts, entries ───────
+
+  async listSuppliers() { return this.acct.client.selectAll('suppliers', `org_id=eq.${this.org()}&order=name`); }
+  async createSupplier(name) { return this.acct.client.rpc('create_supplier', { p_org: this.org(), p_name: String(name || '').trim() }); }
+  async listPartners() { return this.acct.client.selectAll('partners', `org_id=eq.${this.org()}&order=created_at`); }
+  async createPartner(name, share) { return this.acct.client.rpc('create_partner', { p_org: this.org(), p_name: String(name || '').trim(), p_share: Number(share) || 0 }); }
+  async setPartnerShare(id, share) {
+    const s = Number(share);
+    if (!(s >= 0 && s <= 100)) throw new Error(t('النسبة لازم بين 0 و 100'));
+    return this.acct.client.update('partners', `id=eq.${id}&org_id=eq.${this.org()}`, { share: s });
+  }
+
+  async listCosts() { return [...(await this.costs(true)).values()]; }
+  async saveCost(variantRef, title, cost) {
+    const ref = String(variantRef || '').trim();
+    if (!ref) throw new Error(t('المنتج مش معروف'));
+    if (cost === '' || cost == null) {
+      await this.acct.client.rest('DELETE', `product_costs?org_id=eq.${this.org()}&variant_ref=eq.${encodeURIComponent(ref)}`);
+    } else {
+      let c;
+      try { c = money(cost); } catch { throw new Error(t('المبلغ غلط')); }
+      if (c.isNegative()) throw new Error(t('المبلغ غلط'));
+      await this.acct.client.rest('POST', 'product_costs?on_conflict=org_id,variant_ref', {
+        body: { org_id: this.org(), variant_ref: ref, title: String(title || '').slice(0, 300), cost: c.toString(), updated_at: new Date(this.now()).toISOString() },
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      });
+    }
+    this.costCache = null;
+    return this.listCosts();
+  }
+
+  async listRecurring() { return this.acct.client.selectAll('recurring_expenses', `org_id=eq.${this.org()}&order=created_at`); }
+  async saveRecurring(r) {
+    if (!R.EXPENSE_CATEGORIES[r.category]) throw new Error(t('اختار نوع المصروف'));
+    const day = Math.min(28, Math.max(1, Number(r.dayOfMonth) || 1));
+    const row = { org_id: this.org(), name: String(r.name || '').trim(), category: r.category, amount: needAmount(r.amount), paid_from: r.paidFrom, day_of_month: day, start_month: `${String(r.startMonth || this.today()).slice(0, 7)}-01` };
+    if (!row.name) throw new Error(t('اكتب اسم المصروف'));
+    if (r.id) await this.acct.client.update('recurring_expenses', `id=eq.${r.id}&org_id=eq.${this.org()}`, row);
+    else await this.acct.client.insert('recurring_expenses', row);
+    return this.listRecurring();
+  }
+  async stopRecurring(id) {
+    await this.acct.client.update('recurring_expenses', `id=eq.${id}&org_id=eq.${this.org()}`, { is_active: false });
+    return this.listRecurring();
+  }
+
+  async listAccounts() { return this.acct.client.selectAll('accounts', `org_id=eq.${this.org()}&is_active=eq.true&order=code`); }
+
+  async recentEntries(limit = 100) {
+    const org = this.org();
+    const entries = await this.acct.client.rest('GET', `journal_entries?org_id=eq.${org}&order=entry_no.desc&limit=${Math.min(500, Number(limit) || 100)}&select=id,entry_no,entry_date,description,source_type,status,reverses_entry_id`);
+    return entries || [];
+  }
+
+  async entryLines(entryId) {
+    return this.acct.client.selectAll('journal_lines', `org_id=eq.${this.org()}&entry_id=eq.${entryId}&order=line_no`);
+  }
+
+  async reverse(entryId, reason) {
+    return this.acct.reverseEntry(entryId, this.today(), String(reason || '').trim() || null, t('عكس قيد'));
+  }
+
+  // ─── Balances and reports ──────────────────────────────────────────────────
+
+  /** Closing balance per account (normal direction) at `day`; byKey for mapped accounts. */
+  async balances(day = this.today()) {
+    const rows = await this.acct.client.rpc('report_account_activity', { p_org: this.org(), p_from: null, p_to: day });
+    const byKey = {};
+    const byId = {};
+    for (const r of rows || []) {
+      byId[r.account_id] = money(r.closing);
+      if (r.key) byKey[r.key] = money(r.closing);
+    }
+    return { rows: rows || [], byKey, byId };
+  }
+
+  /** The summary screen: wallets and key balances, suppliers and partners, reviews, status. */
+  async overview() {
+    const [info, bal, suppliers, partners, blocker] = await Promise.all([this.info(true), this.balances(), this.listSuppliers(), this.listPartners(), this.autoBlocker()]);
+    const k = (key) => (bal.byKey[key] || ZERO).toString();
+    return {
+      info,
+      autoBlocker: blocker,
+      lastRun: this.lastRun,
+      wallets: { cash: k('cash'), vodafone_cash: k('vodafone_cash'), bank: k('bank') },
+      courier: k('courier_receivable'),
+      card: k('card_payable'),
+      deposits: k('customer_deposits'),
+      inventory: k('inventory'),
+      suppliers: suppliers.map((s) => ({ ...s, balance: (bal.byId[s.account_id] || ZERO).toString() })),
+      partners: partners.map((p) => ({ ...p, capital: (bal.byId[p.capital_account_id] || ZERO).toString(), drawings: (bal.byId[p.drawings_account_id] || ZERO).toString() })),
+      reviews: this.listReviews(),
+      gatewayWallets: this.gatewayWallets(),
+      defaultWallet: this.settings().acctDefaultWallet || 'vodafone_cash',
+    };
+  }
+
+  /**
+   * kind: pl | income | bs | tb | cash | products | ads | gl. Returns a table (src/accounting/tables.js)
+   * in the interface language, or opts.en true / false.
+   */
+  async report(kind, from, to, opts = {}) {
+    const en = opts.en == null ? I.isEn() : !!opts.en;
+    return translateTable(await this.reportTable(kind, from, to, { ...opts, en }), en);
+  }
+
+  /** The same report in Arabic and in English (two sheets of one Excel file). */
+  async reportBoth(kind, from, to, opts = {}) {
+    return [await this.report(kind, from, to, { ...opts, en: false }), await this.report(kind, from, to, { ...opts, en: true })];
+  }
+
+  async reportTable(kind, from, to, opts) {
+    const org = this.org();
+    const c = this.acct.client;
+    const en = !!opts.en;
+    to = needDay(to || this.today());
+    from = from ? needDay(from) : null;
+    switch (kind) {
+      case 'pl': return T.plByMonth(await c.rpc('report_monthly_activity', { p_org: org, p_from: from, p_to: to }), en);
+      case 'income': return T.incomeTable(await c.rpc('report_account_activity', { p_org: org, p_from: from, p_to: to }), en);
+      case 'bs': return T.balanceSheetTable(await c.rpc('report_account_activity', { p_org: org, p_from: null, p_to: to }), en);
+      case 'tb': return T.trialBalanceTable(await c.rpc('report_trial_balance', { p_org: org, p_as_of: to }), en);
+      case 'cash': return T.cashFlowTable(await c.rpc('report_cash_flow', { p_org: org, p_from: from, p_to: to }));
+      case 'products': {
+        const costs = await this.costs(true);
+        const titles = new Map([...costs.values()].map((x) => [String(x.variant_ref), x.title]));
+        for (const o of this.getOrders()) for (const i of o.items || []) if (i.variantId && !titles.has(String(i.variantId))) titles.set(String(i.variantId), i.title + (i.variantTitle ? ` — ${i.variantTitle}` : ''));
+        return T.productProfitTable(await c.rpc('report_product_profit', { p_org: org, p_from: from, p_to: to }), (ref) => titles.get(String(ref)) || ref);
+      }
+      case 'ads': return T.adsVsSalesTable(await c.rpc('report_ads_vs_sales', { p_org: org, p_from: from, p_to: to }));
+      case 'gl': {
+        if (!opts.accountId) throw new Error(t('اختار الحساب'));
+        const acc = (await this.listAccounts()).find((a) => a.id === opts.accountId);
+        return T.ledgerTable(await c.rpc('report_ledger', { p_org: org, p_account: opts.accountId, p_from: from, p_to: to, p_limit: 5000 }), acc ? `${acc.code} ${en ? acc.name_en : acc.name_ar}` : '');
+      }
+      default: throw new Error(t('تقرير مش معروف'));
+    }
+  }
+}
+
+/** What a forfeit entry took out of the order's deposit (its debit on customer_deposits). */
+function forfeitAmount(entry, ref) {
+  return entry.lines
+    .filter((l) => l.account_key === 'customer_deposits' && String(l.order_ref) === String(ref))
+    .reduce((s, l) => s.plus(l.debit).minus(l.credit), ZERO);
+}
+
+module.exports = { Books, DEFAULT_GATEWAYS, translateTable };
