@@ -29,6 +29,26 @@ const KEY = {
   stockCount: (day) => `stockcount:${day}`,
 };
 
+/**
+ * Revisions of one key (§4): the plain key first, then `#2`, `#3`… once the earlier entry was
+ * reversed (the database refuses a reversed key). keyBase strips the revision.
+ */
+const keyBase = (key) => String(key).replace(/#\d+$/, '');
+const revKey = (base, n) => (n > 1 ? `${base}#${n}` : base);
+/** Is there a live (not reversed) entry for this key in the order state? */
+const liveKey = (st, base) => !!(st.slots && st.slots.get(base) && st.slots.get(base).live);
+/** The key for a new entry of this kind: the next revision after every earlier one. */
+const nextKey = (st, base) => revKey(base, ((st.slots && st.slots.get(base) && st.slots.get(base).count) || 0) + 1);
+/** Record one entry's key in a state's slots. */
+function addSlot(st, key, status) {
+  if (!key) return;
+  const b = keyBase(key);
+  const s = st.slots.get(b) || { count: 0, live: false };
+  s.count++;
+  if (status !== 'reversed') s.live = true;
+  st.slots.set(b, s);
+}
+
 // ─── Small helpers ─────────────────────────────────────────────────────────
 
 const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -143,6 +163,7 @@ function orderFacts(o, { costOf = () => null, defaultWallet = 'vodafone_cash' } 
     returned: hasTag(o, 'returned'),
     cancelled: !!o.cancelledAt,
     returnReason: o.returnReason || '',
+    manual: !!o.manualPosting,
   };
 }
 
@@ -160,9 +181,11 @@ function moneyTimes(price, qty) {
  * keys: idempotency keys already used for it.
  * prepaid: balance of customer_deposits for it (credits − debits) = «المدفوع مقدم» still held.
  * credited: everything ever credited to customer_deposits for it (deposits, full payment, opening).
+ * slots: key without revision → { count, live }: how many entries used it (reversed ones too) and
+ *   whether one is still live (liveKey / nextKey, §4 «لو عكست قيد أوردر أوتوماتيك»).
  * delivered: { sales, shipping } as posted at delivery, to notice later changes.
  */
-const emptyState = () => ({ keys: new Set(), prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
+const emptyState = () => ({ keys: new Set(), slots: new Map(), prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
 
 /** Entries whose deposit lines are money the customer paid ahead (س1, س1ب, س14): they count net. */
 const DEPOSIT_TYPES = new Set(['order_deposit', 'order_paid', 'opening_deposit']);
@@ -190,7 +213,7 @@ function addCredited(st, sourceType, status, line) {
  */
 function planOrder(o, ledger = emptyState(), ctx) {
   const f = orderFacts(o, ctx);
-  const st = { ...ledger, keys: new Set(ledger.keys) };
+  const st = { ...ledger, keys: new Set(ledger.keys), slots: new Map([...(ledger.slots || new Map())].map(([k, v]) => [k, { ...v }])) };
   const entries = [];
   const reviews = [];
   const ref = { orderRef: f.id };
@@ -202,6 +225,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
   const push = (draft) => {
     entries.push(draft);
     st.keys.add(draft.idempotencyKey);
+    addSlot(st, draft.idempotencyKey, 'posted');
     for (const l of draft.lines) {
       if (l.account.key !== 'customer_deposits') continue;
       st.prepaid = st.prepaid.plus(l.credit).minus(l.debit);
@@ -215,30 +239,36 @@ function planOrder(o, ledger = emptyState(), ctx) {
     return true;
   };
 
+  const live = (k) => liveKey(st, k(f.id));
+  const next = (k) => nextKey(st, k(f.id));
+
+  // «اعكس وهسجّله بإيدي» (§4): an order marked satr.manual_posting gets nothing automatic.
+  if (f.manual) return { entries, reviews, facts: f };
+
   // Before the books start: what happened then is in the opening balances (س14).
   const pre = f.createdDay && f.createdDay < start;
   const endDay = f.delivered ? f.deliveredDay : f.returned ? f.returnedDay : f.cancelled ? f.cancelledDay : '';
   if (pre && endDay && endDay < start) return { entries, reviews, facts: f };
-  if (pre && (f.deposit.gt(0) || f.paid) && !st.keys.has(KEY.openingDeposit(f.id))) {
+  if (pre && (f.deposit.gt(0) || f.paid) && !live(KEY.openingDeposit)) {
     reviews.push(review(rk('opening'), 'عربون قبل بداية الدفاتر ومش متسجّل في الأرصدة الافتتاحية', { order: f.name, orderId: f.id }));
     return { entries, reviews, facts: f };
   }
 
   // س1ب — partly paid / refunded online with no recorded full payment: nothing automatic.
-  if (f.partial && !st.keys.has(KEY.paid(f.id))) {
+  if (f.partial && !live(KEY.paid)) {
     reviews.push(review(rk('partial'), 'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّليه بإيدك', { order: f.name, orderId: f.id }));
     return { entries, reviews, facts: f };
   }
 
   // س1 — deposit added, raised or corrected: tag − deposits recorded in the books, keyed by sequence.
   const diff = f.deposit.minus(st.credited);
-  if (!f.paid && !st.keys.has(KEY.paid(f.id)) && !diff.isZero() && !(diff.lt(0) && st.moved.gt(0))) {
-    const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some((k) => st.keys.has(k(f.id)));
-    if (diff.gt(0) && st.keys.has(KEY.delivered(f.id))) {
+  if (!f.paid && !live(KEY.paid) && !diff.isZero() && !(diff.lt(0) && st.moved.gt(0))) {
+    const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
+    if (diff.gt(0) && live(KEY.delivered)) {
       reviews.push(review(rk('deposit_after_delivery'), 'العربون اتضاف أو زاد بعد ما الأوردر اتسجّل إنه اتسلّم', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && closedOut) {
       reviews.push(review(rk('deposit_lowered_late'), 'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض', { order: f.name, orderId: f.id }));
-    } else if (diff.lt(0) && st.keys.has(KEY.openingDeposit(f.id))) {
+    } else if (diff.lt(0) && live(KEY.openingDeposit)) {
       reviews.push(review(rk('deposit_below_opening'), 'العربون قلّ عن العربون الافتتاحي', { order: f.name, orderId: f.id }));
     } else if (!(today < start) && !blockClosed(today, 'deposit')) {
       const amount = diff.abs();
@@ -254,7 +284,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
   }
 
   // س1ب — paid in full online.
-  if (f.paid && !st.keys.has(KEY.paid(f.id)) && f.total.gt(st.credited)) {
+  if (f.paid && !live(KEY.paid) && f.total.gt(st.credited)) {
     const wallet = walletForGateways(f.gateways, ctx.gatewayWallets);
     const day = f.paidDay || today;
     if (!wallet) {
@@ -268,7 +298,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
         description: `دفع كامل ${f.name}`,
         sourceType: 'order_paid',
         sourceRef: f.id,
-        idempotencyKey: KEY.paid(f.id),
+        idempotencyKey: next(KEY.paid),
         lines: [dr(wallet, amount, ref), cr('customer_deposits', amount, ref)],
       });
     }
@@ -283,7 +313,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
   // س3 — delivered: revenue, and its cost.
   if (f.delivered && !f.cancelled) {
     const day = f.deliveredDay || today;
-    if (st.keys.has(KEY.delivered(f.id))) {
+    if (live(KEY.delivered)) {
       const p = st.delivered;
       if (p && (!money(p.sales).equals(f.itemsValue) || !money(p.shipping).equals(f.shipping))) {
         reviews.push(review(rk('changed'), 'الأوردر اتغيّر بعد ما اتسجّل', { order: f.name, orderId: f.id }));
@@ -300,9 +330,9 @@ function planOrder(o, ledger = emptyState(), ctx) {
       // The delivery clears what was prepaid, so it waits until the books hold all of it
       // (a paid or deposit entry blocked by a closed month or a review); otherwise the
       // missing part would land on Black Horse as money to collect.
-      const paidMissing = (f.paid || st.keys.has(KEY.paid(f.id))) && f.total.gt(st.credited);
+      const paidMissing = (f.paid || live(KEY.paid)) && f.total.gt(st.credited);
       const depositGap = f.deposit.minus(st.credited);
-      const depositMissing = !f.paid && !st.keys.has(KEY.paid(f.id)) && !depositGap.isZero() && !(depositGap.lt(0) && st.moved.gt(0));
+      const depositMissing = !f.paid && !live(KEY.paid) && !depositGap.isZero() && !(depositGap.lt(0) && st.moved.gt(0));
       if (paidMissing || depositMissing) {
         reviews.push(review(rk('delivery_waits'), paidMissing ? 'التسليم مستني قيد الدفع يتسجّل الأول' : 'التسليم مستني قيد العربون يتسجّل الأول', { order: f.name, orderId: f.id }));
         return { entries, reviews, facts: f };
@@ -315,7 +345,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
         description: `تسليم ${f.name}`,
         sourceType: 'order_delivered',
         sourceRef: f.id,
-        idempotencyKey: KEY.delivered(f.id),
+        idempotencyKey: next(KEY.delivered),
         lines: nonZero([
           dr('customer_deposits', prepaid, ref),
           dr('courier_receivable', cod, ref),
@@ -333,7 +363,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
     }
 
     // س13 — cost: with the delivery, or later once it's known.
-    if (st.keys.has(KEY.delivered(f.id)) && !st.keys.has(KEY.cogs(f.id))) {
+    if (live(KEY.delivered) && !live(KEY.cogs)) {
       if (f.cost == null) {
         reviews.push(review(rk('cost'), 'منتج من غير تكلفة', { order: f.name, orderId: f.id, products: f.missingCost }));
       } else if (f.cost.gt(0)) {
@@ -343,7 +373,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
           description: `تكلفة ${f.name}`,
           sourceType: 'order_cogs',
           sourceRef: f.id,
-          idempotencyKey: KEY.cogs(f.id),
+          idempotencyKey: next(KEY.cogs),
           lines: [
             ...f.costLines.filter((c) => c.amount.gt(0)).map((c) => dr('cogs', c.amount, { ...ref, productRef: c.productRef })),
             cr('inventory', f.cost, ref),
@@ -356,11 +386,11 @@ function planOrder(o, ledger = emptyState(), ctx) {
 
   // س4 — returned before delivery; س7 — cancelled. The deposit stays with Satr.
   const lost = f.returned ? 'returned' : f.cancelled ? 'cancelled' : '';
-  if (lost && !st.keys.has(KEY.forfeit(f.id)) && !st.keys.has(KEY.refund(f.id)) && st.prepaid.gt(0)) {
+  if (lost && !live(KEY.forfeit) && !live(KEY.refund) && st.prepaid.gt(0)) {
     const day = (lost === 'returned' ? f.returnedDay : f.cancelledDay) || today;
     if (lost === 'returned' && f.returnReason === 'exchange') {
       reviews.push(review(rk('exchange'), 'استبدال: انقل العربون للأوردر الجديد', { order: f.name, orderId: f.id }));
-    } else if (f.paid || st.keys.has(KEY.paid(f.id))) {
+    } else if (f.paid || live(KEY.paid)) {
       reviews.push(review(rk('paid_refused'), lost === 'returned' ? 'أوردر مدفوع كله واترفض' : 'أوردر مدفوع كله واتلغى', { order: f.name, orderId: f.id }));
     } else if (day >= start && !blockClosed(day, 'forfeit')) {
       push({
@@ -368,7 +398,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
         description: `${lost === 'returned' ? 'عربون مرتجع' : 'عربون أوردر ملغي'} ${f.name}`,
         sourceType: 'order_forfeit',
         sourceRef: f.id,
-        idempotencyKey: KEY.forfeit(f.id),
+        idempotencyKey: next(KEY.forfeit),
         lines: [dr('customer_deposits', st.prepaid, ref), cr('forfeited_deposits', st.prepaid, ref)],
       });
     }
@@ -717,7 +747,7 @@ function orderStates(entries) {
     const refs = new Set((e.lines || []).map((l) => l.order_ref).filter(Boolean));
     for (const ref of refs) {
       const st = get(String(ref));
-      if (e.idempotency_key) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); }
+      if (e.idempotency_key) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); addSlot(st, e.idempotency_key, e.status); }
       if (e.source_type === 'order_deposit') st.depositCount++;
       let sales = ZERO; let ship = ZERO;
       for (const l of e.lines) {
@@ -736,7 +766,7 @@ function orderStates(entries) {
 }
 
 module.exports = {
-  WALLETS, KEY, EXPENSE_CATEGORIES, cairoDay, balanced, orderFacts, depositTag, walletForGateways, emptyState,
+  WALLETS, KEY, keyBase, revKey, liveKey, nextKey, EXPENSE_CATEGORIES, cairoDay, balanced, orderFacts, depositTag, walletForGateways, emptyState,
   planOrder, refundDraft, planSettlement, courierPaymentDraft,
   expenseDraft, supplierPurchaseDraft, supplierPaymentDraft, transferDraft, cardPaymentDraft, partnerDraft, profitShareDraft,
   planMetaSpend, parseMetaSpend, parseMetaDay,

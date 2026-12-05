@@ -389,6 +389,11 @@ function renderDrawer() {
         <div id="dArea"></div>
       </div>
       ${drawerLifecycleHtml(o)}
+      ${o.manualPosting ? `<div class="card">
+        <h3>${esc(t('القيود: يدوي'))}</h3>
+        <p class="hint">${esc(t('الأوردر ده مفيش له قيود أوتوماتيك في الحسابات، لأنك اخترت «اعكس وهسجّله بإيدي».'))}</p>
+        <div class="btnrow"><button id="dManualOff">${esc(t('شيل علامة القيود اليدوية'))}</button></div>
+      </div>` : ''}
       <div class="card">
         <h3>إجراءات</h3>
         <div class="btnrow">
@@ -436,6 +441,16 @@ function renderDrawer() {
         : 'اتفتح واتساب بالرسالة، ونسخة منها اتنسخت كمان', 'ok');
     });
   $('#dLabel', d).onclick = (e) => busy(e.target, () => api('printLabels', [o.id]));
+  const manualOff = $('#dManualOff', d);
+  if (manualOff)
+    manualOff.onclick = (e) => {
+      if (!confirm(t('المزامنة هترجع تعمل قيود {name} أوتوماتيك من الدفاتر. متأكد؟', { name: o.name }))) return;
+      busy(e.target, async () => {
+        const fresh = await api('books', 'markManual', o.legacyId, false);
+        if (fresh) upsertOrders([fresh]);
+        toast(t('اتشالت علامة القيود اليدوية ✓'), 'ok');
+      });
+    };
   const ship = $('#dShip', d);
   if (ship)
     ship.onclick = (e) => {

@@ -664,7 +664,7 @@ const BOOKS_METHODS = new Set([
   'overview', 'info', 'listReviews', 'dismissReview', 'action', 'settle', 'setBooksStart', 'openingPrefill', 'postOpening',
   'closeMonth', 'reopenMonth', 'listSuppliers', 'createSupplier', 'listPartners', 'createPartner', 'setPartnerShare',
   'productList', 'saveCost', 'listRecurring', 'saveRecurring', 'stopRecurring', 'listAccounts', 'recentEntries',
-  'entryLines', 'reverse', 'report',
+  'entryLines', 'reverse', 'report', 'markManual',
 ]);
 const booksSvc = () => {
   if (!books) throw new Error(t('البرنامج لسه بيفتح، جرّبي كمان ثانية'));
@@ -791,7 +791,7 @@ app.whenReady().then(() => {
   accounting = new Accounting({ settings, dirs: { userData: app.getPath('userData'), documents: app.getPath('documents') } });
   accounting.on('status', (st) => send('acct:status', st));
   accounting.start();
-  books = new Books({ accounting, getOrders: () => (sync ? sync.list() : []), userData: app.getPath('userData'), getShopify: () => client });
+  books = new Books({ accounting, getOrders: () => (sync ? sync.list() : []), userData: app.getPath('userData'), getShopify: () => client, refreshOrder: (id) => sync.refresh(id) });
   // Hourly (and shortly after start): every synced order, and recurring expenses that fell due.
   const booksTick = () => books.postOrders().then(() => books.postRecurringDue()).then(() => send('books:changed', null)).catch((e) => console.error('books:', e.message));
   setTimeout(booksTick, 60000);

@@ -289,6 +289,47 @@ module.exports = async function booksTests(test) {
       shop.refuse = false;
     });
 
+    await test('books e2e: reversing an automatic order entry — «اعكس وأعد الحساب» re-posts it (#2); «اعكس وهسجّله بإيدي» marks the order on Shopify first and posts nothing until the mark is removed', async () => {
+      let o = order1001({ id: 'gid://shopify/Order/1030', legacyId: '1030', name: '#1030', createdAt: '2026-11-02T10:00:00Z', tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2026-11-05T10:00:00Z' });
+      const calls = [];
+      const shop5 = {
+        async lineItemCosts(ids) { return new Map(ids.map((id) => [id, [{ variantId: 'v600', unitCost: null }]])); },
+        async setOrderMetafields(id, v) { calls.push(['set', id, v]); o = { ...o, manualPosting: v.manual_posting === 'true' }; },
+      };
+      const b5 = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books5-')), now: clock, getShopify: () => shop5,
+        refreshOrder: async (id) => { calls.push(['refresh', id]); return o; } });
+      const k = async () => (await keys()).filter((x) => x.startsWith('order:1030:')).sort();
+      const byKey = async (key) => (await entries()).find((e) => e.idempotency_key === key);
+      for (let i = 0; i < 2 && (await k()).length < 3; i++) await b5.postOrders();
+      assert.deepStrictEqual(await k(), ['order:1030:cogs', 'order:1030:delivered', 'order:1030:deposit:1']);
+      // «اعكس وأعد الحساب»: the next sync posts the delivery again.
+      await b5.reverse((await byKey('order:1030:delivered')).id, 'wrong', 'recompute');
+      assert.strictEqual((await byKey('order:1030:delivered')).status, 'reversed');
+      await b5.postOrders();
+      assert.deepStrictEqual(await k(), ['order:1030:cogs', 'order:1030:delivered', 'order:1030:delivered#2', 'order:1030:deposit:1']);
+      eq((await b5.ledgerFor(['1030'])).get('1030').prepaid, 0);
+      assert.deepStrictEqual(calls, [], 'Shopify untouched');
+      // «اعكس وهسجّله بإيدي»: the mark goes to Shopify (and the order is re-read) BEFORE the reversal.
+      await b5.reverse((await byKey('order:1030:cogs')).id, 'cost by hand', 'manual');
+      assert.deepStrictEqual(calls, [['set', 'gid://shopify/Order/1030', { manual_posting: 'true' }], ['refresh', 'gid://shopify/Order/1030']]);
+      assert.strictEqual((await byKey('order:1030:cogs')).status, 'reversed');
+      assert.strictEqual((await b5.postOrders()).queued, 0, 'nothing automatic for a manual order');
+      assert.ok(!(await k()).includes('order:1030:cogs#2'));
+      assert.ok(!b5.listReviews().some((r) => String(r.orderId) === '1030'), 'and nothing in «محتاج مراجعة»');
+      // Mark removed from the order drawer: back to the books.
+      await b5.markManual('1030', false);
+      assert.deepStrictEqual(calls.slice(2), [['set', 'gid://shopify/Order/1030', { manual_posting: 'false' }], ['refresh', 'gid://shopify/Order/1030']]);
+      await b5.postOrders();
+      assert.ok((await k()).includes('order:1030:cogs#2'));
+      // Only automatic order entries can be marked manual; Shopify failing = nothing reversed.
+      const rent = (await entries()).find((e) => /^recurring:/.test(e.idempotency_key || '') && e.status === 'posted');
+      await assert.rejects(() => b5.reverse(rent.id, 'x', 'manual'), /مش قيد أوردر أوتوماتيك/);
+      shop5.setOrderMetafields = async () => { throw new Error('Shopify down'); };
+      const d2 = await byKey('order:1030:delivered#2');
+      await assert.rejects(() => b5.reverse(d2.id, 'x', 'manual'), /Shopify down/);
+      assert.strictEqual((await byKey('order:1030:delivered#2')).status, 'posted');
+    });
+
     await test('books e2e: every report runs and the books still balance', async () => {
       for (const k of ['pl', 'income', 'bs', 'tb', 'cash', 'products', 'ads']) {
         const r = await books.report(k, '2026-10-01', '2026-11-30');

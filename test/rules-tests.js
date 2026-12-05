@@ -459,6 +459,80 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual([closed.post.length, closed.reviews[0].reason], [0, 'الشهر مقفول']);
   });
 
+  await test('§4 «اعكس وأعد الحساب»: a reversed delivery, cost, full payment or forfeit is posted again from the order (#2, #3)', () => {
+    const L = new MiniLedger();
+    const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
+    L.sync(depositOrder(), ctx());
+    L.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    const key = (k) => L.entries.find((e) => e.idempotency_key === k);
+    // The delivery is reversed: the next sync posts it again, from the order as it is now (a discount was added).
+    L.reverse(key('order:1001:delivered').id);
+    let p = L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-13' }));
+    assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:delivered#2']);
+    assert.deepStrictEqual(lineSet(p.entries[0]), ['Cr sales_revenue 1200', 'Cr shipping_income 70', 'Dr courier_receivable 770', 'Dr customer_deposits 400', 'Dr sales_discounts 100']);
+    eq(L.credit('customer_deposits', '1001'), 0);
+    assert.strictEqual(L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-13' })).entries.length, 0, 'once only');
+    // Reversed again → #3.
+    L.reverse(key('order:1001:delivered#2').id);
+    assert.deepStrictEqual(L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-14' })).entries.map((e) => e.idempotencyKey), ['order:1001:delivered#3']);
+    // The cost (wrong cost): reposted with the cost known now.
+    COST.set('v600', '260');
+    L.reverse(key('order:1001:cogs').id);
+    p = L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual(p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), [['order:1001:cogs#2', ['Cr inventory 520', 'Dr cogs 520']]]);
+    COST.set('v600', '250');
+    eq(L.bal('cogs'), 520);
+    // No longer delivered (tag removed after the reversal): nothing posted again.
+    const L2 = new MiniLedger();
+    L2.sync(depositOrder(), ctx());
+    L2.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    L2.reverse(L2.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    assert.deepStrictEqual(L2.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx({ today: '2027-01-13' })).entries, []);
+    // A full payment and a forfeit.
+    const L3 = new MiniLedger();
+    const paidO = { id: 'gid://shopify/Order/1002', legacyId: '1002', name: '#1002', createdAt: '2027-01-08T10:00:00Z', total: 900, shipping: 70, financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T11:00:00Z', items: [{ title: 'x', variantId: 'v830', price: 830, quantity: 1 }], tags: [] };
+    L3.sync(paidO, ctx());
+    L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1002:paid').id);
+    assert.deepStrictEqual(L3.sync(paidO, ctx()).entries.map((e) => e.idempotencyKey), ['order:1002:paid#2']);
+    eq(L3.credit('customer_deposits', '1002'), 900);
+    const L4 = new MiniLedger();
+    const refused = depositOrder({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-09T10:00:00Z' });
+    L4.sync(depositOrder(), ctx());
+    L4.sync(refused, ctx());
+    L4.reverse(L4.entries.find((e) => e.idempotency_key === 'order:1001:forfeit').id);
+    assert.deepStrictEqual(L4.sync(refused, ctx()).entries.map((e) => e.idempotencyKey), ['order:1001:forfeit#2']);
+    eq(L4.credit('forfeited_deposits'), 400);
+    // A reversal in a closed month: «محتاج مراجعة», no entry.
+    const L5 = new MiniLedger();
+    L5.sync(depositOrder(), ctx());
+    L5.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    L5.reverse(L5.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    p = L5.sync(deliveredO(), ctx({ today: '2027-02-03', closedThrough: '2027-01-31' }));
+    assert.deepStrictEqual([p.entries.length, p.reviews.map((r) => r.reason)], [0, ['الشهر مقفول']]);
+  });
+
+  await test('§4 «اعكس وهسجّله بإيدي»: an order marked satr.manual_posting gets no entry and no review until the mark is removed', () => {
+    const L = new MiniLedger();
+    const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
+    L.sync(depositOrder(), ctx());
+    L.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    // Marked manual: nothing at all, whatever the order says (even a closed month or a missing cost).
+    for (const o of [deliveredO({ manualPosting: true }), deliveredO({ manualPosting: true, total: 1170, tags: ['deposit-500', 'shipped', 'delivered'] })]) {
+      const p = L.sync(o, ctx({ today: '2027-02-03', closedThrough: '2027-01-31' }));
+      assert.deepStrictEqual([p.entries, p.reviews], [[], []]);
+    }
+    // A new order marked manual from the start: not even its deposit.
+    assert.deepStrictEqual(R.planOrder(depositOrder({ legacyId: '1009', manualPosting: true }), R.emptyState(), ctx()).entries, []);
+    // Mark removed: back to the books.
+    const p = L.sync(deliveredO(), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:delivered#2']);
+    // Shopify gives the mark as a boolean metafield.
+    const { normalizeOrder } = require('../src/main/shopify');
+    assert.strictEqual(normalizeOrder({ id: 'g', lineItems: { nodes: [] }, manualPosting: { value: 'true' } }).manualPosting, true);
+    assert.strictEqual(normalizeOrder({ id: 'g', lineItems: { nodes: [] } }).manualPosting, false);
+  });
+
   await test('س16: stock count — shortage and surplus against the books', () => {
     assert.deepStrictEqual(lineSet(R.stockCountDraft({ day: '2027-03-31', counted: 900, bookBalance: 1000 })), ['Cr inventory 100', 'Dr inventory_adjustment 100']);
     assert.deepStrictEqual(lineSet(R.stockCountDraft({ day: '2027-03-31', counted: 1050, bookBalance: 1000 })), ['Cr inventory_adjustment 50', 'Dr inventory 50']);

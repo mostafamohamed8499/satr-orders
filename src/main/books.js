@@ -27,6 +27,8 @@ function translateTable(tbl, en) {
   return { ...tbl, title: tr(tbl.title), headers: tbl.headers.map(tr), rows: tbl.rows.map((r) => r.map(tr)), totals: (tbl.totals || []).map(tr) };
 }
 
+/** Automatic order entries (§4): reversing one offers «اعكس وأعد الحساب» / «اعكس وهسجّله بإيدي». */
+const ORDER_AUTO_TYPES = new Set(['order_deposit', 'order_paid', 'order_delivered', 'order_cogs', 'order_forfeit']);
 const DEFAULT_GATEWAYS = Object.freeze({ instapay: 'bank', 'bank transfer': 'bank', 'bank deposit': 'bank', 'vodafone cash': 'vodafone_cash', cash: 'cash' });
 const CHUNK = 200;
 /** Same as the rules' product_ref on sales lines: variant, else SKU, else title. */
@@ -45,8 +47,9 @@ const tr = (fn) => { try { return fn(); } catch (e) { throw new Error(t(e.messag
 
 class Books {
   /** accounting: Accounting; getOrders(): the synced orders; userData: folder for the review list. */
-  constructor({ accounting, getOrders, userData, now, getShopify }) {
+  constructor({ accounting, getOrders, userData, now, getShopify, refreshOrder }) {
     this.acct = accounting;
+    this.refreshOrder = refreshOrder || (async () => null);
     this.getOrders = getOrders || (() => []);
     this.getShopify = getShopify || (() => null);
     this.lineFile = path.join(userData, 'accounting-line-costs.json');
@@ -398,14 +401,17 @@ class Books {
     const entries = await this.ledgerEntries([String(o.legacyId)]);
     const st = R.orderStates(entries).get(String(o.legacyId)) || R.emptyState();
     let held = st.prepaid;
-    const forfeit = entries.find((e) => e.idempotency_key === R.KEY.forfeit(o.legacyId) && e.status === 'posted');
+    const forfeit = entries.find((e) => e.idempotency_key && R.keyBase(e.idempotency_key) === R.KEY.forfeit(o.legacyId) && e.status === 'posted');
     if (forfeit) {
       if (String(forfeit.id).startsWith('queued:')) throw new Error(t('استني لما الحسابات تتبعت الأول وبعدين جرّبي تاني'));
       this.acct.enqueueReverse(forfeit.id, day, 'رجوع العربون للعميلة', `عكس مصادرة ${o.name}`);
       held = held.plus(forfeitAmount(forfeit, o.legacyId));
     }
     if (!held.gt(0)) throw new Error(t('مفيش عربون متسجّل للأوردر ده'));
-    this.acct.enqueue(tr(() => R.refundDraft({ id: o.legacyId, name: o.name, amount: held.toString(), wallet, day })), `رجوع عربون ${o.name}`);
+    if (R.liveKey(st, R.KEY.refund(o.legacyId))) throw new Error(t('رجوع العربون متسجّل قبل كده للأوردر ده'));
+    const draft = tr(() => R.refundDraft({ id: o.legacyId, name: o.name, amount: held.toString(), wallet, day }));
+    draft.idempotencyKey = R.nextKey(st, R.KEY.refund(o.legacyId));
+    this.acct.enqueue(draft, `رجوع عربون ${o.name}`);
     const r = await this.acct.flush();
     this.reviews.delete(`order:${o.legacyId}:paid_refused`);
     this.save();
@@ -587,8 +593,34 @@ class Books {
     return this.acct.client.selectAll('journal_lines', `org_id=eq.${this.org()}&entry_id=eq.${entryId}&order=line_no`);
   }
 
-  async reverse(entryId, reason) {
+  /**
+   * Reverse an entry from «القيود». For an automatic order entry (§4) mode says what happens next:
+   * 'recompute' (default) — the next sync posts it again from the order as it is now (#n key);
+   * 'manual' — the order is marked satr.manual_posting on Shopify FIRST (and re-read), so no sync
+   * can post it again before the reversal; nothing automatic for it until the mark is removed.
+   */
+  async reverse(entryId, reason, mode = 'recompute') {
+    if (mode === 'manual') {
+      const rows = await this.acct.client.rest('GET', `journal_entries?select=id,source_type,source_ref,status&org_id=eq.${this.org()}&id=eq.${encodeURIComponent(entryId)}`);
+      const e = (rows || [])[0];
+      if (!e) throw new Error(t('القيد مش موجود'));
+      if (!ORDER_AUTO_TYPES.has(e.source_type) || !e.source_ref) throw new Error(t('القيد ده مش قيد أوردر أوتوماتيك'));
+      await this.markManual(String(e.source_ref), true);
+    } else if (mode !== 'recompute') throw new Error(t('إجراء مش معروف'));
     return this.acct.reverseEntry(entryId, this.today(), String(reason || '').trim() || null, t('عكس قيد'));
+  }
+
+  /** Set or clear satr.manual_posting on a Shopify order (Shopify first), then re-read it. */
+  async markManual(orderId, on) {
+    const id = String(orderId).replace(/^gid:\/\/shopify\/Order\//, '');
+    if (!/^\d+$/.test(id)) throw new Error(t('الأوردر مش موجود'));
+    const client = this.getShopify();
+    if (!client) throw new Error(t('Shopify مش متوصّل'));
+    const gid = `gid://shopify/Order/${id}`;
+    await client.setOrderMetafields(gid, { manual_posting: on ? 'true' : 'false' });
+    const fresh = await this.refreshOrder(gid);
+    if (on) this.setOrderReviews(id, []);
+    return fresh;
   }
 
   // ─── Balances and reports ──────────────────────────────────────────────────

@@ -27,6 +27,8 @@ const REPORTS = [
   ['pl', 'الأرباح والخسائر بالشهر'], ['income', 'الأرباح والخسائر'], ['bs', 'الميزانية'], ['cash', 'التدفق النقدي'],
   ['tb', 'ميزان المراجعة'], ['gl', 'دفتر الأستاذ'], ['products', 'الربح لكل منتج'], ['ads', 'الإعلانات مقابل المبيعات'],
 ];
+/** Automatic order entries: reversing one asks what happens next (ACCOUNTING_RULES §4). */
+const ORDER_AUTO_TYPES = new Set(['order_deposit', 'order_paid', 'order_delivered', 'order_cogs', 'order_forfeit']);
 const REFUND_REASONS = new Set(['أوردر مدفوع كله واترفض', 'أوردر مدفوع كله واتلغى']);
 
 const num = (v) => Number(v) || 0;
@@ -428,15 +430,26 @@ async function bkEntries(body) {
       ${list.map((e) => `<tr data-entry="${esc(e.id)}"><td class="num">${e.entry_no}</td><td class="num">${esc(e.entry_date)}</td><td>${esc(t(SOURCE_TEXT[e.source_type] || e.source_type))}</td>
         <td>${esc(e.description || '')}${e.attachment ? ` <button class="ghost small" data-bkatt="${esc(e.idempotency_key)}" title="${esc(t('الإيصال'))}">📎</button>` : ''}</td>
         <td>${e.status === 'reversed' ? `<span class="badge small">${esc(t('اتعكس'))}</span>` : ''}</td>
-        <td>${e.status === 'posted' && e.source_type !== 'reversal' ? `<button class="ghost small" data-bkrev="${esc(e.id)}">${esc(t('اعكسي'))}</button>` : ''}</td></tr>
+        <td>${e.status === 'posted' && e.source_type !== 'reversal' ? `<button class="ghost small" data-bkrev="${esc(e.id)}" data-bkauto="${ORDER_AUTO_TYPES.has(e.source_type) ? '1' : ''}">${esc(t('اعكسي'))}</button>` : ''}</td></tr>
         <tr class="bk-lines hidden" data-lines="${esc(e.id)}"><td colspan="6"></td></tr>`).join('')}
     </tbody></table>${list.length ? '' : `<div class="empty">${esc(t('مفيش قيود لسه'))}</div>`}</div>`;
   body.onclick = async (e) => {
     const b = e.target.closest('button');
     if (b && b.dataset.bkatt) return busy(b, () => api('booksOpenAttachment', b.dataset.bkatt));
     if (b && b.dataset.bkrev) {
-      const v = await askModal({ title: t('اعكسي القيد'), html: field('السبب', '<input id="mWhy" autocomplete="off" />'), read: (m) => $('#mWhy', m).value.trim() });
-      if (v !== null) await bkDo(b, () => bk('reverse', b.dataset.bkrev, v), t('اتعكس ✓'));
+      const auto = b.dataset.bkauto === '1';
+      const choices = auto ? `<div class="bk-revmode">
+          <label><input type="radio" name="mMode" value="recompute" checked /> ${esc(t('اعكس وأعد الحساب'))}</label>
+          <p class="hint">${esc(t('المزامنة الجاية هتعيد القيد من بيانات الأوردر الحالية على Shopify.'))}</p>
+          <label><input type="radio" name="mMode" value="manual" /> ${esc(t('اعكس وهسجّله بإيدي'))}</label>
+          <p class="hint">${esc(t('الأوردر هيتعلّم «قيوده يدوي» على Shopify، ومفيش أي قيد أوتوماتيك له لحد ما تشيل العلامة من درج الأوردر.'))}</p>
+        </div>` : '';
+      const v = await askModal({
+        title: t('اعكس القيد'),
+        html: choices + field('السبب', '<input id="mWhy" autocomplete="off" />'),
+        read: (m) => ({ why: $('#mWhy', m).value.trim(), mode: auto ? $('input[name="mMode"]:checked', m).value : 'recompute' }),
+      });
+      if (v !== null) await bkDo(b, () => bk('reverse', b.dataset.bkrev, v.why, v.mode), v.mode === 'manual' ? t('اتعكس ✓ — الأوردر بقى قيوده يدوي') : t('اتعكس ✓'));
       return;
     }
     if (b && b.id === 'enManual') return bkManual(b, accounts);

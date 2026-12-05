@@ -43,6 +43,7 @@
     settlement_ref: 'single_line_text_field',
     restocked: 'boolean',
     deposit_wallet: 'single_line_text_field',
+    manual_posting: 'boolean',
   };
 
   const hasTag = (o, tag) => (o.tags || []).some((t) => String(t).trim().toLowerCase() === tag);

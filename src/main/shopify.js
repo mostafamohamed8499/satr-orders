@@ -28,6 +28,7 @@ const ORDER_FIELDS = `
   paymentGatewayNames
   transactions(first: 20) { kind status processedAt gateway }
   depositWallet: metafield(namespace: "satr", key: "deposit_wallet") { value }
+  manualPosting: metafield(namespace: "satr", key: "manual_posting") { value }
 `;
 
 /** When the order was paid online: the last successful sale / capture. */
@@ -86,6 +87,8 @@ function normalizeOrder(n) {
     gateways: n.paymentGatewayNames || [],
     paidAt: paidAtOf(n),
     depositWallet: n.depositWallet?.value || '',
+    // «اعكس وهسجّله بإيدي»: the books post nothing automatic for this order (ACCOUNTING_RULES §4).
+    manualPosting: n.manualPosting?.value === 'true',
   };
 }
 
