@@ -347,6 +347,10 @@ function planOrder(o, ledger = emptyState(), ctx) {
       reviews.push(review(rk('deposit_lowered_late'), 'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && live(KEY.openingDeposit)) {
       reviews.push(review(rk('deposit_below_opening'), 'العربون قلّ عن العربون الافتتاحي', { order: f.name, orderId: f.id }));
+    } else if (depositDate() < start && !(today < start)) {
+      // Dated before the books start (satr.deposit_at) yet not what the opening balances hold: it
+      // cannot be posted there, so it is shown, never skipped (N5). The delivery waits for it.
+      reviews.push(review(rk('deposit_before_start'), 'العربون على الأوردر مختلف عن العربون الافتتاحي وتاريخه قبل بداية الدفاتر: صحّح الأرصدة الافتتاحية أو سجّله بإيدك', { order: f.name, orderId: f.id }));
     } else if (!(depositDate() < start) && !blockClosed(depositDate(), 'deposit')) {
       const amount = diff.abs();
       push({
