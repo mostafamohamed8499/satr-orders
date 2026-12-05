@@ -227,7 +227,10 @@ function moneyTimes(price, qty) {
  *   the order, and when it last received one — a lowered deposit is taken back from there (F3).
  * delivered: { sales, shipping, discount } as posted at delivery, to notice later changes.
  */
-const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
+const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, cleared: ZERO, depositCount: 0, delivered: null, entries: new Map() });
+
+/** Entries that close an order's deposits (delivery, forfeit, refund): what they took out counts in st.cleared. */
+const CLEARING_TYPES = new Set(['order_delivered', 'order_forfeit', 'order_refund']);
 
 /** Entries whose deposit lines are money the customer paid ahead (س1, س1ب, س14): they count net. */
 const DEPOSIT_TYPES = new Set(['order_deposit', 'order_paid', 'opening_deposit']);
@@ -277,6 +280,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
       if (l.account.key !== 'customer_deposits') continue;
       st.prepaid = st.prepaid.plus(l.credit).minus(l.debit);
       addCredited(st, draft.sourceType, 'posted', { credit: money(l.credit), debit: money(l.debit) });
+      if (CLEARING_TYPES.has(draft.sourceType)) st.cleared = st.cleared.plus(l.debit);
     }
     if (draft.sourceType === 'order_deposit') {
       st.depositCount++;
@@ -328,9 +332,13 @@ function planOrder(o, ledger = emptyState(), ctx) {
     reviews.push(review(rk('deposit_below_moved'), 'العربون على الأوردر أقل من العربون اللي اتنقل له من الأوردر القديم: صحّح التاج للعربون الكلي', { order: f.name, orderId: f.id }));
   } else if (!f.paid && !live(KEY.paid) && !diff.isZero() && !movedNoTag) {
     const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
-    if (diff.gt(0) && live(KEY.delivered)) {
+    // The deposit entry was reversed («اعكس وأعد الحساب», §4) while the tag is still what the
+    // delivery, forfeit or refund took out of «عرابين»: the tag did not change, so it is re-posted
+    // from the books like any deposit (N1, N2). A tag that really changed afterwards still goes to review.
+    const reposting = diff.gt(0) && closedOut && f.deposit.equals(st.cleared);
+    if (diff.gt(0) && live(KEY.delivered) && !reposting) {
       reviews.push(review(rk('deposit_after_delivery'), 'العربون اتضاف أو زاد بعد ما الأوردر اتسجّل إنه اتسلّم', { order: f.name, orderId: f.id }));
-    } else if (diff.gt(0) && closedOut) {
+    } else if (diff.gt(0) && closedOut && !reposting) {
       // Raised after the forfeit or the refund (F7): posting it would leave it in «عرابين» for good.
       reviews.push(review(rk('deposit_after_close'), 'العربون زاد بعد ما الأوردر اترفض أو اتلغى أو العربون رجع للعميلة', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && closedOut) {
@@ -846,6 +854,7 @@ function orderStates(entries) {
         if (l.account_key === 'customer_deposits') {
           st.prepaid = st.prepaid.plus(l.credit).minus(l.debit);
           addCredited(st, e.source_type, e.status, { credit: money(l.credit), debit: money(l.debit) });
+          if (CLEARING_TYPES.has(e.source_type) && e.status !== 'reversed') st.cleared = st.cleared.plus(l.debit);
         }
         if (l.account_key === 'sales_revenue') sales = sales.plus(l.credit).minus(l.debit);
         if (l.account_key === 'shipping_income') ship = ship.plus(l.credit).minus(l.debit);
