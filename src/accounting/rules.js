@@ -324,6 +324,9 @@ function planOrder(o, ledger = emptyState(), ctx) {
     const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
     if (diff.gt(0) && live(KEY.delivered)) {
       reviews.push(review(rk('deposit_after_delivery'), 'العربون اتضاف أو زاد بعد ما الأوردر اتسجّل إنه اتسلّم', { order: f.name, orderId: f.id }));
+    } else if (diff.gt(0) && closedOut) {
+      // Raised after the forfeit or the refund (F7): posting it would leave it in «عرابين» for good.
+      reviews.push(review(rk('deposit_after_close'), 'العربون زاد بعد ما الأوردر اترفض أو اتلغى أو العربون رجع للعميلة', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && closedOut) {
       reviews.push(review(rk('deposit_lowered_late'), 'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && live(KEY.openingDeposit)) {

@@ -495,6 +495,25 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
   });
 
+  await test('س1 F7: a deposit changed after the order was closed out (forfeit, refund, delivery) → review, never posted', () => {
+    const refused = (tag) => depositOrder({ tags: [`deposit-${tag}`, 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-09T10:00:00Z' });
+    const L = new MiniLedger();
+    L.sync(depositOrder(), ctx());
+    L.sync(refused(400), ctx());
+    for (const [tag, key] of [[500, 'order:1001:deposit_after_close'], [300, 'order:1001:deposit_lowered_late']]) {
+      const p = L.sync(refused(tag), ctx());
+      assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], [key]], String(tag));
+    }
+    eq(L.credit('customer_deposits', '1001'), 0);
+    // After «رجّعت العربون» too.
+    const L2 = new MiniLedger();
+    L2.sync(depositOrder({ cancelledAt: '2027-01-09T10:00:00Z', tags: ['deposit-400'] }), ctx());
+    L2.reverse(L2.entries.find((e) => e.idempotency_key === 'order:1001:forfeit').id);
+    L2.post(R.refundDraft({ id: '1001', name: '#1001', amount: '400', wallet: 'vodafone_cash', day: '2027-01-10' }));
+    const p = L2.sync(depositOrder({ cancelledAt: '2027-01-09T10:00:00Z', tags: ['deposit-450'] }), ctx());
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], ['order:1001:deposit_after_close']]);
+  });
+
   await test('س1/س4 F5: the new order of an exchange — no tag: nothing; tag above the moved deposit: the difference; tag below: review and the delivery waits', () => {
     const moved = (L) => L.post({ entryDate: '2027-01-04', description: 'نقل عربون', sourceType: 'deposit_move', idempotencyKey: 'order:999:exchange',
       lines: [{ account: { key: 'customer_deposits' }, debit: '400', credit: '0', orderRef: '999' }, { account: { key: 'customer_deposits' }, debit: '0', credit: '400', orderRef: '2002' }] });
