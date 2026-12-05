@@ -459,6 +459,32 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual([closed.post.length, closed.reviews[0].reason], [0, 'الشهر مقفول']);
   });
 
+  await test('س1 F3: a lowered deposit goes back to the wallet(s) it was recorded in, last one first — not the wallet saved now', () => {
+    const L = new MiniLedger();
+    const o = (tag, wallet) => depositOrder({ total: 2270, tags: [`deposit-${tag}`], depositWallet: wallet });
+    L.sync(o(2000, 'vodafone_cash'), ctx());
+    let p = L.sync(o(200, 'cash'), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr vodafone_cash 1800', 'Dr customer_deposits 1800']]);
+    eq(L.bal('vodafone_cash'), 200); eq(L.bal('cash'), 0);
+    // Two wallets: 200 Vodafone, then +300 on the bank; lowered to 100 → 300 from the bank, 100 from Vodafone.
+    const L2 = new MiniLedger();
+    L2.sync(o(200, 'vodafone_cash'), ctx());
+    L2.sync(o(500, 'bank'), ctx());
+    p = L2.sync(o(100, 'cash'), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 100', 'Dr customer_deposits 400']]);
+    eq(L2.bal('bank'), 0); eq(L2.bal('vodafone_cash'), 100); eq(L2.bal('cash'), 0);
+    eq(L2.credit('customer_deposits', '1001'), 100);
+    // A reversed deposit entry no longer counts for its wallet.
+    const L3 = new MiniLedger();
+    L3.sync(o(200, 'vodafone_cash'), ctx());
+    L3.sync(o(500, 'bank'), ctx());
+    L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1001:deposit:2').id);
+    p = L3.sync(o(500, 'bank'), ctx());
+    assert.deepStrictEqual(p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), [['order:1001:deposit:3', ['Cr customer_deposits 300', 'Dr bank 300']]]);
+    p = L3.sync(o(150, 'cash'), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
+  });
+
   await test('§4 «اعكس وأعد الحساب»: a reversed delivery, cost, full payment or forfeit is posted again from the order (#2, #3)', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });

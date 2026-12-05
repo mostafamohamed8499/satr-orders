@@ -39,6 +39,36 @@ const revKey = (base, n) => (n > 1 ? `${base}#${n}` : base);
 const liveKey = (st, base) => !!(st.slots && st.slots.get(base) && st.slots.get(base).live);
 /** The key for a new entry of this kind: the next revision after every earlier one. */
 const nextKey = (st, base) => revKey(base, ((st.slots && st.slots.get(base) && st.slots.get(base).count) || 0) + 1);
+/** A live deposit entry's wallet lines (debit = money in, credit = a correction taken back). */
+function addDepositWallets(st, lines) {
+  st.seq = (st.seq || 0) + 1;
+  for (const l of lines) {
+    if (!WALLETS.includes(l.key)) continue;
+    const w = st.depositWallets.get(l.key) || { net: ZERO, last: 0 };
+    w.net = w.net.plus(l.debit).minus(l.credit);
+    if (money(l.debit).gt(0)) w.last = st.seq;
+    st.depositWallets.set(l.key, w);
+  }
+}
+
+/**
+ * س1: where a lowered deposit is taken back from — the wallets the deposit was recorded in, the one
+ * that received money last first; anything beyond that from `fallback`. → [{ wallet, amount }]
+ */
+function correctionWallets(st, amount, fallback) {
+  const out = [];
+  let left = money(amount);
+  const ws = [...(st.depositWallets || new Map()).entries()].filter(([, w]) => w.net.gt(0)).sort((a, b) => b[1].last - a[1].last);
+  for (const [wallet, w] of ws) {
+    if (!left.gt(0)) break;
+    const take = w.net.lt(left) ? w.net : left;
+    out.push({ wallet, amount: take });
+    left = left.minus(take);
+  }
+  if (left.gt(0)) out.push({ wallet: fallback, amount: left });
+  return out;
+}
+
 /** Record one entry's key in a state's slots. */
 function addSlot(st, key, status) {
   if (!key) return;
@@ -183,9 +213,11 @@ function moneyTimes(price, qty) {
  * credited: everything ever credited to customer_deposits for it (deposits, full payment, opening).
  * slots: key without revision → { count, live }: how many entries used it (reversed ones too) and
  *   whether one is still live (liveKey / nextKey, §4 «لو عكست قيد أوردر أوتوماتيك»).
+ * depositWallets: wallet → { net, last }: what live deposit entries (س1) put in each wallet for
+ *   the order, and when it last received one — a lowered deposit is taken back from there (F3).
  * delivered: { sales, shipping } as posted at delivery, to notice later changes.
  */
-const emptyState = () => ({ keys: new Set(), slots: new Map(), prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
+const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
 
 /** Entries whose deposit lines are money the customer paid ahead (س1, س1ب, س14): they count net. */
 const DEPOSIT_TYPES = new Set(['order_deposit', 'order_paid', 'opening_deposit']);
@@ -213,7 +245,12 @@ function addCredited(st, sourceType, status, line) {
  */
 function planOrder(o, ledger = emptyState(), ctx) {
   const f = orderFacts(o, ctx);
-  const st = { ...ledger, keys: new Set(ledger.keys), slots: new Map([...(ledger.slots || new Map())].map(([k, v]) => [k, { ...v }])) };
+  const st = {
+    ...ledger,
+    keys: new Set(ledger.keys),
+    slots: new Map([...(ledger.slots || new Map())].map(([k, v]) => [k, { ...v }])),
+    depositWallets: new Map([...(ledger.depositWallets || new Map())].map(([k, v]) => [k, { ...v }])),
+  };
   const entries = [];
   const reviews = [];
   const ref = { orderRef: f.id };
@@ -231,7 +268,10 @@ function planOrder(o, ledger = emptyState(), ctx) {
       st.prepaid = st.prepaid.plus(l.credit).minus(l.debit);
       addCredited(st, draft.sourceType, 'posted', { credit: money(l.credit), debit: money(l.debit) });
     }
-    if (draft.sourceType === 'order_deposit') st.depositCount++;
+    if (draft.sourceType === 'order_deposit') {
+      st.depositCount++;
+      addDepositWallets(st, draft.lines.map((l) => ({ key: l.account.key, debit: money(l.debit), credit: money(l.credit) })));
+    }
   };
   const blockClosed = (day, what) => {
     if (!isClosed(day)) return false;
@@ -278,7 +318,10 @@ function planOrder(o, ledger = emptyState(), ctx) {
         sourceType: 'order_deposit',
         sourceRef: f.id,
         idempotencyKey: KEY.deposit(f.id, st.depositCount + 1),
-        lines: diff.gt(0) ? [dr(f.wallet, amount, ref), cr('customer_deposits', amount, ref)] : [dr('customer_deposits', amount, ref), cr(f.wallet, amount, ref)],
+        // A correction goes back to the wallet(s) the deposit was recorded in, not the one saved now (F3).
+        lines: diff.gt(0)
+          ? [dr(f.wallet, amount, ref), cr('customer_deposits', amount, ref)]
+          : [dr('customer_deposits', amount, ref), ...correctionWallets(st, amount, f.wallet).map((x) => cr(x.wallet, x.amount, ref))],
       });
     }
   }
@@ -765,6 +808,9 @@ function orderStates(entries) {
         if (l.account_key === 'shipping_income') ship = ship.plus(l.credit).minus(l.debit);
       }
       if (e.source_type === 'order_delivered' && e.status !== 'reversed') st.delivered = { sales, shipping: ship };
+      if (e.source_type === 'order_deposit' && e.status !== 'reversed') {
+        addDepositWallets(st, e.lines.filter((l) => String(l.order_ref) === String(ref)).map((l) => ({ key: l.account_key, debit: money(l.debit), credit: money(l.credit) })));
+      }
     }
   }
   return map;
