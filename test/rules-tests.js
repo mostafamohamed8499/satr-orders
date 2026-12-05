@@ -85,7 +85,8 @@ const depositOrder = (over = {}) => ({
   id: 'gid://shopify/Order/1001', legacyId: '1001', name: '#1001', createdAt: '2027-01-08T10:00:00Z',
   total: 1270, shipping: 70, financialStatus: 'PENDING', gateways: ['Cash on Delivery (COD)'],
   items: [{ title: 'خمار', variantId: 'v600', price: 600, quantity: 2 }],
-  tags: ['deposit-400'], depositWallet: 'vodafone_cash', ...over,
+  // As Shopify gives it (normalizeOrder): satr.manual_posting read, not marked.
+  tags: ['deposit-400'], depositWallet: 'vodafone_cash', manualPosting: false, ...over,
 });
 
 module.exports = async function rulesTests(test) {
@@ -651,7 +652,7 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(L2.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx({ today: '2027-01-13' })).entries, []);
     // A full payment and a forfeit.
     const L3 = new MiniLedger();
-    const paidO = { id: 'gid://shopify/Order/1002', legacyId: '1002', name: '#1002', createdAt: '2027-01-08T10:00:00Z', total: 900, shipping: 70, financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T11:00:00Z', items: [{ title: 'x', variantId: 'v830', price: 830, quantity: 1 }], tags: [] };
+    const paidO = { id: 'gid://shopify/Order/1002', legacyId: '1002', name: '#1002', createdAt: '2027-01-08T10:00:00Z', total: 900, shipping: 70, financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T11:00:00Z', items: [{ title: 'x', variantId: 'v830', price: 830, quantity: 1 }], tags: [], manualPosting: false };
     L3.sync(paidO, ctx());
     L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1002:paid').id);
     assert.deepStrictEqual(L3.sync(paidO, ctx()).entries.map((e) => e.idempotencyKey), ['order:1002:paid#2']);
@@ -688,6 +689,13 @@ module.exports = async function rulesTests(test) {
     // Mark removed: back to the books.
     const p = L.sync(deliveredO(), ctx({ today: '2027-01-14' }));
     assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:delivered#2']);
+    // The mark never read from Shopify (undefined): a reversed event is not posted again blind (N9).
+    const L6 = new MiniLedger();
+    L6.sync(depositOrder(), ctx());
+    L6.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    L6.reverse(L6.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    const u = L6.sync(deliveredO({ manualPosting: undefined }), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual([u.entries, u.reviews.map((r) => r.key)], [[], ['order:1001:repost_unconfirmed']]);
     // Shopify gives the mark as a boolean metafield.
     const { normalizeOrder } = require('../src/main/shopify');
     assert.strictEqual(normalizeOrder({ id: 'g', lineItems: { nodes: [] }, manualPosting: { value: 'true' } }).manualPosting, true);

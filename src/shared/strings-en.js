@@ -805,6 +805,7 @@
     'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض': 'The deposit went down after the order was recorded as delivered or refused',
     'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّله بإيدك': 'The order was partly paid online or partly refunded: enter it by hand',
     'العربون قلّ عن العربون الافتتاحي': 'The deposit went below the opening deposit',
+    'قيد الأوردر ده اتعكس، ومستني تأكيد من Shopify إنه مش «قيوده يدوي» قبل ما يتعاد': 'This order\'s entry was reversed; waiting for Shopify to confirm the order is not «posted by hand» before posting it again',
     'العربون على الأوردر مختلف عن العربون الافتتاحي وتاريخه قبل بداية الدفاتر: صحّح الأرصدة الافتتاحية أو سجّله بإيدك': 'The order\'s deposit differs from its opening deposit and is dated before the books start: fix the opening balances or enter it by hand',
     'التسليم مستني قيد الدفع يتسجّل الأول': 'The delivery waits for the payment entry to be recorded first',
     'التسليم مستني قيد العربون يتسجّل الأول': 'The delivery waits for the deposit entry to be recorded first',

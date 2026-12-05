@@ -202,6 +202,8 @@ function orderFacts(o, { costOf = () => null, defaultWallet = 'vodafone_cash' } 
     cancelled: !!o.cancelledAt,
     returnReason: o.returnReason || '',
     manual: !!o.manualPosting,
+    // Read from Shopify (normalizeOrder always gives a boolean); undefined = never read (N9).
+    manualKnown: typeof o.manualPosting === 'boolean',
   };
 }
 
@@ -273,6 +275,14 @@ function planOrder(o, ledger = emptyState(), ctx) {
   const rk = (what) => `order:${f.id}:${what}`;
   const isClosed = (day) => !!closed && day <= closed;
   const push = (draft) => {
+    // Posting an event again after its entry was reversed (#2, #3…) needs the order's satr.manual_posting
+    // as read from Shopify: if it was marked «قيوده يدوي» on another device, the entry was made by hand (N9).
+    if (!f.manualKnown && keyBase(draft.idempotencyKey) !== draft.idempotencyKey) {
+      if (!reviews.some((r) => r.key === rk('repost_unconfirmed'))) {
+        reviews.push(review(rk('repost_unconfirmed'), 'قيد الأوردر ده اتعكس، ومستني تأكيد من Shopify إنه مش «قيوده يدوي» قبل ما يتعاد', { order: f.name, orderId: f.id }));
+      }
+      return false;
+    }
     entries.push(draft);
     st.keys.add(draft.idempotencyKey);
     addSlot(st, draft.idempotencyKey, 'posted');

@@ -329,8 +329,18 @@ class Books {
           const states = await this.ledgerFor([...new Set(list.map((o) => String(o.legacyId)))]);
           const again = [];
           let n = 0;
-          for (const o of list) {
-            const p = R.planOrder(o, states.get(String(o.legacyId)) || R.emptyState(), ctx);
+          const stateOf = (o) => states.get(String(o.legacyId)) || R.emptyState();
+          const plans = list.map((o) => ({ o, p: R.planOrder(o, stateOf(o), ctx) }));
+          // N9: satr.manual_posting is read from Shopify right before posting (another device may have
+          // marked the order since this copy was cached); an order whose mark can't be read waits.
+          const waits = (p) => p.reviews.some((r) => /:repost_unconfirmed$/.test(r.key));
+          const fresh = await this.freshManualFlags(plans.filter(({ o, p }) => p.entries.length || o.manualPosting || waits(p)).map(({ o }) => o));
+          for (let { o, p } of plans) {
+            if (fresh.has(o.id)) {
+              const manual = fresh.get(o.id);
+              if (manual === null) p = { ...p, entries: [], deferred: false };
+              else if (manual !== o.manualPosting) p = R.planOrder({ ...o, manualPosting: manual }, stateOf(o), ctx);
+            }
             for (const e of p.entries) { this.acct.enqueue(e, `${e.description}`); n++; }
             this.setOrderReviews(String(o.legacyId), p.reviews);
             if (p.deferred) again.push(o);
@@ -350,6 +360,22 @@ class Books {
       }
     })();
     return this.running;
+  }
+
+  /**
+   * satr.manual_posting read from Shopify now, per order id: true / false, or null when it can't be
+   * read (Shopify down, order gone) so the order waits for the next sync. With no Shopify set up,
+   * the order's own copy is all there is.
+   */
+  async freshManualFlags(orders) {
+    const out = new Map();
+    if (!orders.length) return out;
+    const shop = this.getShopify();
+    if (!shop) { for (const o of orders) out.set(o.id, !!o.manualPosting); return out; }
+    let got = null;
+    try { got = await shop.manualPostingFlags(orders.map((o) => o.id)); } catch { got = null; }
+    for (const o of orders) out.set(o.id, got && got.has(o.id) ? got.get(o.id) : null);
+    return out;
   }
 
   /**

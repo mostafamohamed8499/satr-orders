@@ -225,6 +225,18 @@ class ShopifyClient {
     return out;
   }
 
+  /** satr.manual_posting as Shopify holds it now, per order gid (missing orders are left out). */
+  async manualPostingFlags(ids) {
+    const out = new Map();
+    for (let i = 0; i < ids.length; i += 50) {
+      const d = await this.graphql(`query($ids: [ID!]!) { nodes(ids: $ids) { ... on Order { id manualPosting: metafield(namespace: "satr", key: "manual_posting") { value } } } }`, {
+        ids: ids.slice(i, i + 50),
+      });
+      for (const n of d.nodes || []) if (n && n.id) out.set(n.id, n.manualPosting?.value === 'true');
+    }
+    return out;
+  }
+
   async ordersByIds(ids) {
     const out = [];
     for (let i = 0; i < ids.length; i += 50) {

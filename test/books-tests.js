@@ -70,7 +70,9 @@ module.exports = async function booksTests(test) {
     this.calls++;
     if (this.refuse) throw new Error('Access denied for inventoryItem field');
     return new Map(ids.map((id) => [id, id.endsWith('/990') ? [{ variantId: 'v700', unitCost: '280.00' }] : [{ variantId: id.endsWith('/1003') ? 'v500' : 'v600', unitCost: null }]]));
-  } };
+  },
+  // satr.manual_posting as «Shopify» holds it: what the test orders say.
+  async manualPostingFlags(ids) { return new Map(ids.map((id) => [id, !!(orders.find((o) => o.id === id) || {}).manualPosting])); } };
   const mkBooks = () => new Books({ accounting: acct, getOrders: () => orders, userData: dir, now: clock, getShopify: () => shop });
   let books = mkBooks();
   const entries = async () => acct.client.selectAll('journal_entries', `org_id=eq.${acct.orgId()}&order=entry_no`);
@@ -314,6 +316,7 @@ module.exports = async function booksTests(test) {
       const shop5 = {
         async lineItemCosts(ids) { return new Map(ids.map((id) => [id, [{ variantId: 'v600', unitCost: null }]])); },
         async setOrderMetafields(id, v) { calls.push(['set', id, v]); o = { ...o, manualPosting: v.manual_posting === 'true' }; },
+        async manualPostingFlags(ids) { return new Map(ids.map((id) => [id, !!o.manualPosting])); },
       };
       const b5 = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books5-')), now: clock, getShopify: () => shop5,
         refreshOrder: async (id) => { calls.push(['refresh', id]); return o; } });
@@ -422,6 +425,29 @@ module.exports = async function booksTests(test) {
       const off = (await entries()).filter((e) => /BH-OFF/.test(e.description));
       assert.strictEqual(off.length, 3);
       assert.ok((await b6.settle(st6)).duplicate, 'and once sent, the same statement is named again');
+    });
+
+    await test('books e2e: N9 — satr.manual_posting is re-read from Shopify right before posting; unreadable = the order waits', async () => {
+      // This device's cached copy says «not manual»; another device marked it on Shopify meanwhile.
+      const o = order1001({ id: 'gid://shopify/Order/1050', legacyId: '1050', name: '#1050', createdAt: '2026-11-02T10:00:00Z', manualPosting: false });
+      let flag = true;
+      let down = false;
+      const asked = [];
+      const shop9 = {
+        async lineItemCosts(ids) { return new Map(ids.map((id) => [id, [{ variantId: 'v600', unitCost: null }]])); },
+        async manualPostingFlags(ids) { asked.push(...ids); if (down) throw new Error('Shopify down'); return new Map(ids.map((id) => [id, flag])); },
+      };
+      const b9 = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books9-')), now: clock, getShopify: () => shop9 });
+      const k = async () => (await keys()).filter((x) => x.startsWith('order:1050:'));
+      assert.strictEqual((await b9.postOrders()).queued, 0, 'marked manual on Shopify: nothing posted');
+      assert.deepStrictEqual(asked, ['gid://shopify/Order/1050'], 'asked Shopify for the order about to be posted');
+      assert.ok(!b9.listReviews().some((r) => String(r.orderId) === '1050'), 'a manual order is not in «محتاج مراجعة»');
+      flag = false;
+      down = true;
+      assert.strictEqual((await b9.postOrders()).queued, 0, 'Shopify unreadable: the order waits for the next sync');
+      down = false;
+      assert.strictEqual((await b9.postOrders()).queued, 1, 'confirmed not manual: the deposit posts');
+      assert.deepStrictEqual(await k(), ['order:1050:deposit:1']);
     });
 
     await test('books e2e: F4 — one sync posts a new delivered order\'s deposit, then (second pass, after the queue is sent) its delivery', async () => {
