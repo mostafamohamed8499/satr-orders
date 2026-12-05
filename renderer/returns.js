@@ -412,7 +412,11 @@ function renderStatement() {
       const sb = v.wallet ? L.statementBooks(st, res.done) : null;
       if (sb) {
         const { expectedCod, diffs, lines, received, ...fees } = sb;
-        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: v.received, ...fees, expectedCod, diffs, lines });
+        // The amount typed is for every picked order; the ones Shopify refused keep their share for the
+        // import that settles them later, so it is never counted twice (N8).
+        const all = L.statementBooks(st, picked.map((m) => m.orderName));
+        const share = all ? Math.max(0, Math.round((Number(v.received) - (all.received - received)) * 100) / 100) : Number(v.received);
+        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: String(share), ...fees, expectedCod, diffs, lines });
       }
       state.statement = null;
       renderStatement();

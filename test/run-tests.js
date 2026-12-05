@@ -595,6 +595,17 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(LC.settledCod([a, b], []), 0, 'nothing settled: nothing expected');
   });
 
+  await test('statement → books: only the orders Shopify really marked count; a returns-only line keeps its fee (N8)', () => {
+    const m = (line, name, collected, over = {}) => ({ line, orderId: `gid://shopify/Order/${line}`, orderName: name, collected, expected: collected, shippingFee: 0, codFee: 0, returnFee: 0, diff: 0, ...over });
+    const st = { feeColumns: true, picked: new Set([1, 2]), matches: [m(1, '#1', 500, { shippingFee: 40 }), m(2, '#2', 370, { shippingFee: 30 }), m(3, '#3', 0, { returnFee: 35 })] };
+    const both = LC.statementBooks(st, ['#1', '#2']);
+    assert.deepStrictEqual([both.received, both.expectedCod, both.shippingFees, both.returnFees, both.lines.length], [765, 870, 70, 35, 3]);
+    const one = LC.statementBooks(st, ['#1']);
+    assert.deepStrictEqual([one.received, one.expectedCod, one.shippingFees, one.returnFees], [425, 500, 40, 35], '#2 keeps its share for later');
+    assert.deepStrictEqual(one.lines.map((l) => l.orderId), ['gid://shopify/Order/1', 'gid://shopify/Order/3']);
+    assert.strictEqual(LC.statementBooks(st, []), null, 'picked but none marked: nothing for the books yet');
+  });
+
   await test('states move only forward and in order; cancelled orders are blocked', () => {
     const unshipped = base({ tags: ['deposit-200'] });
     const shipped = base({ tags: ['deposit-200', 'shipped'] });

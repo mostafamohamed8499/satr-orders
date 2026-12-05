@@ -414,23 +414,23 @@
     const r2 = (v) => Math.round(v * 100) / 100;
     const done = new Set(doneNames || []);
     const picked = st.matches.filter((m) => st.picked.has(m.line));
+    // Only the orders really marked count (N8): a picked order Shopify refused is settled on a later
+    // import, with its own share of the transfer, so this one must not carry it.
+    const settled = picked.filter((m) => done.has(m.orderName));
+    const returnsOnly = st.matches.filter((m) => !st.picked.has(m.line) && n(m.returnFee));
     const sum = (rows, f) => r2(rows.reduce((s, m) => s + n(m[f]), 0));
-    const fees = { shippingFees: sum(picked, 'shippingFee'), codFees: sum(picked, 'codFee'), returnFees: sum(st.matches, 'returnFee') };
-    const lines = picked.filter((m) => done.has(m.orderName))
-      .map((m) => ({ orderId: m.orderId, collected: n(m.collected), fees: n(m.shippingFee) + n(m.codFee) + n(m.returnFee) }));
-    for (const m of st.matches) {
-      if (st.picked.has(m.line) || !n(m.returnFee)) continue;
-      lines.push({ orderId: m.orderId || `line:${m.orderName || m.line}`, collected: 0, fees: n(m.returnFee) });
-    }
-    if (picked.length ? !picked.some((m) => done.has(m.orderName)) : !(fees.returnFees > 0)) return null;
-    const collected = sum(picked, 'collected');
+    const fees = { shippingFees: sum(settled, 'shippingFee'), codFees: sum(settled, 'codFee'), returnFees: r2(sum(settled, 'returnFee') + sum(returnsOnly, 'returnFee')) };
+    const lines = settled.map((m) => ({ orderId: m.orderId, collected: n(m.collected), fees: n(m.shippingFee) + n(m.codFee) + n(m.returnFee) }));
+    for (const m of returnsOnly) lines.push({ orderId: m.orderId || `line:${m.orderName || m.line}`, collected: 0, fees: n(m.returnFee) });
+    if (picked.length ? !settled.length : !(fees.returnFees > 0)) return null;
+    const collected = sum(settled, 'collected');
     const received = st.feeColumns ? r2(collected - fees.shippingFees - fees.codFees - fees.returnFees) : collected;
     return {
       ...fees,
       feeColumns: !!st.feeColumns,
-      expectedCod: sum(picked, 'expected'),
+      expectedCod: sum(settled, 'expected'),
       received: Math.max(0, received),
-      diffs: picked.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
+      diffs: settled.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
       lines,
     };
   }

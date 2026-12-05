@@ -44,6 +44,28 @@ function settlementFingerprint(p) {
   const fees = [p.shippingFees, p.codFees, p.returnFees].map(two).join('|');
   return crypto.createHash('sha256').update(JSON.stringify([lines, two(p.received), fees])).digest('hex').slice(0, 20);
 }
+/**
+ * A statement's transfer can't be more than its own lines brought in (collected − fees): an amount
+ * typed for more orders than were settled (Shopify marked only some) would count the others'
+ * money now and again when they are settled later (N8). Then the transfer and the COD expected
+ * are cut to the lines'.
+ */
+function capToLines(p) {
+  const lines = Array.isArray(p.lines) ? p.lines : [];
+  if (!lines.some((l) => Number(l.collected) > 0)) return p;
+  let collected = ZERO;
+  let net = ZERO;
+  for (const l of lines) {
+    const c = money(l.collected || 0);
+    collected = collected.plus(c);
+    net = net.plus(c).minus(p.feeColumns ? money(l.fees || 0) : ZERO);
+  }
+  let received;
+  try { received = money(p.received || 0); } catch { return p; }
+  if (!received.gt(net)) return p;
+  const expected = (() => { try { return money(p.expectedCod || 0); } catch { return ZERO; } })();
+  return { ...p, received: (net.gt(0) ? net : ZERO).toString(), expectedCod: (expected.gt(collected) ? collected : expected).toString() };
+}
 const DEFAULT_GATEWAYS = Object.freeze({ instapay: 'bank', 'bank transfer': 'bank', 'bank deposit': 'bank', 'vodafone cash': 'vodafone_cash', cash: 'cash' });
 const CHUNK = 200;
 /** Same as the rules' product_ref on sales lines: variant, else SKU, else title. */
@@ -393,6 +415,7 @@ class Books {
    */
   async settle(p) {
     await this.needOpenBooks(needDay(p.day));
+    p = capToLines(p);
     const fp = settlementFingerprint(p);
     let prior = new Map();
     if (fp) {
