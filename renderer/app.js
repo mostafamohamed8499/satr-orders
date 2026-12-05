@@ -437,7 +437,7 @@ function renderDrawer() {
     busy(e.target, async () => {
       const r = await api('openWhatsApp', o.id);
       toast(r && r.textInLink === false
-        ? 'اتفتح شات العميل، والرسالة اتنسخت — الصقيها (Ctrl+V) وابعتي'
+        ? 'اتفتح شات العميل، والرسالة اتنسخت — الصقها (Ctrl+V) وابعت'
         : 'اتفتح واتساب بالرسالة، ونسخة منها اتنسخت كمان', 'ok');
     });
   $('#dLabel', d).onclick = (e) => busy(e.target, () => api('printLabels', [o.id]));
@@ -568,7 +568,7 @@ async function runExport(btn) {
   state.exIssues = new Map(problems.map((p) => [p.id, p.issues]));
   if (problems.length) {
     renderExport();
-    toast(t('مش هينفع أصدّر قبل ما تصلّحي:') + '\n' + problems.map((p) => `${p.name}: ${issuesText(p.issues)}`).join('\n'), 'err');
+    toast(t('مش هينفع أصدّر قبل ما تصلّح:') + '\n' + problems.map((p) => `${p.name}: ${issuesText(p.issues)}`).join('\n'), 'err');
     const first = $('#exBody tr.needs-fix');
     if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
     return;
@@ -814,7 +814,7 @@ function renderRates() {
     state.zonePick = '';
     state.zoneCombo = areaCombo({ value: '', unsure: false, onSelect: (a) => { state.zonePick = a; } });
     $('#sZoneArea').appendChild(state.zoneCombo);
-    $('input', state.zoneCombo).placeholder = 'ابحثي عن المنطقة…';
+    $('input', state.zoneCombo).placeholder = 'ابحث عن المنطقة…';
   }
 }
 
@@ -1011,14 +1011,14 @@ function wire() {
   $('#sZoneAdd').onclick = () => {
     const area = state.zonePick;
     const price = Number($('#sZonePrice').value);
-    if (!area) return toast('اختاري المنطقة من القايمة', 'err');
-    if ($('#sZonePrice').value.trim() === '' || !Number.isFinite(price) || price < 0) return toast('اكتبي السعر', 'err');
+    if (!area) return toast('اختار المنطقة من القايمة', 'err');
+    if ($('#sZonePrice').value.trim() === '' || !Number.isFinite(price) || price < 0) return toast('اكتب السعر', 'err');
     state.zoneDraft.set(A.areaKey(area), price);
     state.zonePick = '';
     state.zoneCombo.setValue('');
     $('#sZonePrice').value = '';
     renderZones();
-    toast('اتضافت — متنسيش «حفظ الأسعار»', 'ok');
+    toast('اتضافت — متنساش «حفظ الأسعار»', 'ok');
   };
   $('#sLogin').onchange = async (e) => {
     const want = e.target.checked;

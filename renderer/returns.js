@@ -64,11 +64,11 @@ async function doReturned(ids, btn) {
   const options = L.RETURN_REASONS.map((r) => `<option value="${r.key}">${esc(t(r.label))}</option>`).join('');
   const v = await askModal({
     title: t('مرتجع ({n} أوردر)', { n: ids.length }),
-    html: `<label>${t('سبب المرتجع')}<select id="mReason"><option value="">${t('— اختاري —')}</option>${options}</select></label>`,
+    html: `<label>${t('سبب المرتجع')}<select id="mReason"><option value="">${t('— اختار —')}</option>${options}</select></label>`,
     okText: t('تعليم مرتجع'),
     read: (b) => {
       const reason = $('#mReason', b).value;
-      if (!reason) throw new Error('اختاري سبب المرتجع');
+      if (!reason) throw new Error('اختار سبب المرتجع');
       return { reason };
     },
   });
@@ -79,7 +79,7 @@ async function doReturned(ids, btn) {
 async function doReceived(ids, btn) {
   const v = await askModal({
     title: t('استلام المرتجع ({n} أوردر)', { n: ids.length }),
-    html: `<p class="hint top">${t('علّمي إن الشحنة رجعتلك فعلاً من شركة الشحن.')}</p>
+    html: `<p class="hint top">${t('علّم إن الشحنة رجعتلك فعلاً من شركة الشحن.')}</p>
       <label class="inline"><input type="checkbox" id="mRestock" checked /> ${t('أرجّع القطع للمخزون في Shopify؟')}</label>`,
     okText: t('اتستلم'),
     read: (b) => ({ restock: $('#mRestock', b).checked }),
@@ -169,7 +169,7 @@ function drawerRiskHtml(o) {
   if (!prev.length) return '';
   return `<div class="card risk"><h3>${t('تنبيه: العميلة دي رجّعت قبل كده')}</h3>${prev
     .map((p) => `<div>${esc(p.name)} — ${esc(t(L.REASON_LABEL[p.reason] || ''))}${p.returnedAt ? ' · ' + esc(dayLabel(p.returnedAt)) : ''}</div>`)
-    .join('')}<p class="hint">${t('اتأكدي إن العربون اتدفع قبل الشحن.')}</p></div>`;
+    .join('')}<p class="hint">${t('اتأكد إن العربون اتدفع قبل الشحن.')}</p></div>`;
 }
 
 function drawerLifecycleHtml(o) {
@@ -360,7 +360,7 @@ function renderStatement() {
         ${count('blocked') ? `<span class="chip bad">${t('مينفعش')} ${count('blocked')}</span>` : ''}
         ${st.errors.length ? `<span class="chip bad">${t('سطور فيها مبالغ مش مفهومة: {lines}', { lines: st.errors.map((e) => e.line).join(LIST_SEP) })}</span>` : ''}
       </div>
-      <p class="hint">${t('الأوردرات المتطابقة متعلّمة. المبلغ المختلف مش متعلّم: راجعيه وعلّميه لو تمام. الأوردر اللي لسه متعلّم «تم الشحن» بس هيتعلّم «اتسلّم» الأول.')}</p>
+      <p class="hint">${t('الأوردرات المتطابقة متعلّمة. المبلغ المختلف مش متعلّم: راجعه وعلّمه لو تمام. الأوردر اللي لسه متعلّم «تم الشحن» بس هيتعلّم «اتسلّم» الأول.')}</p>
     </div>
     <div class="tablewrap">
       <table class="orders statementtbl">

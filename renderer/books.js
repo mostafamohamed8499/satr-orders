@@ -91,8 +91,8 @@ function renderBooks() {
   const st = acctState.status;
   const body = $('#bkBody');
   if (!st || !st.signedIn) {
-    body.innerHTML = `<div class="card bk-empty"><h3>${esc(t('الحسابات مش متوصّلة'))}</h3><p class="hint">${esc(t('سجّلي دخول الحسابات من الإعدادات ← الحسابات الأول.'))}</p>
-      <div class="actions"><button class="primary" id="bkGoSettings">${esc(t('روحي للإعدادات'))}</button></div></div>`;
+    body.innerHTML = `<div class="card bk-empty"><h3>${esc(t('الحسابات مش متوصّلة'))}</h3><p class="hint">${esc(t('سجّل دخول الحسابات من الإعدادات ← الحسابات الأول.'))}</p>
+      <div class="actions"><button class="primary" id="bkGoSettings">${esc(t('روح للإعدادات'))}</button></div></div>`;
     $('#bkGoSettings').onclick = () => showView('settings');
     return;
   }
@@ -135,11 +135,11 @@ async function bkSummary(body) {
       ${card('المخزون', o.inventory)}
     </div>
     <div class="actions bk-actions">
-      <button class="primary" id="bkPost">${esc(t('رحّلي الأوردرات دلوقتي'))}</button>
+      <button class="primary" id="bkPost">${esc(t('رحّل الأوردرات دلوقتي'))}</button>
       <button id="bkTransfer">${esc(t('تحويل بين المحافظ'))}</button>
       <button id="bkCourierPay">${esc(t('دفع لبلاك هورس'))}</button>
       <button id="bkCardPay">${esc(t('سداد البطاقة'))}</button>
-      <button id="bkRefund">${esc(t('رجّعتي عربون'))}</button>
+      <button id="bkRefund">${esc(t('رجّعت عربون'))}</button>
       <span class="muted">${esc(last)}</span>
     </div>
     <div class="card">
@@ -150,14 +150,14 @@ async function bkSummary(body) {
           <td>${r.order ? `<span class="ordname">${esc(r.order)}</span>` : '—'}</td>
           <td class="muted">${esc([r.day, r.gateway, r.amount != null ? uiMoney(num(r.amount)) : '', r.currency].filter(Boolean).join(' · '))}</td>
           <td class="bk-rowbtns">
-            ${REFUND_REASONS.has(r.reason) ? `<button class="small" data-bkrefund="${esc(r.orderId || '')}">${esc(t('رجّعتي العربون'))}</button>` : ''}
+            ${REFUND_REASONS.has(r.reason) ? `<button class="small" data-bkrefund="${esc(r.orderId || '')}">${esc(t('رجّعت العربون'))}</button>` : ''}
             ${r.reason === 'استبدال: انقل العربون للأوردر الجديد' ? `<button class="small" data-bkexchange="${esc(r.orderId || '')}">${esc(t('نقل العربون'))}</button>` : ''}
-            ${r.reason === 'طريقة الدفع مش متربطة بمحفظة' ? `<button class="small" data-bkgo="setup">${esc(t('اربطي طريقة الدفع'))}</button>` : ''}
-            ${r.reason === 'منتج من غير تكلفة' ? `<button class="small" data-bkgo="costs">${esc(t('اكتبي التكلفة'))}</button>` : ''}
+            ${r.reason === 'طريقة الدفع مش متربطة بمحفظة' ? `<button class="small" data-bkgo="setup">${esc(t('اربط طريقة الدفع'))}</button>` : ''}
+            ${r.reason === 'منتج من غير تكلفة' ? `<button class="small" data-bkgo="costs">${esc(t('اكتب التكلفة'))}</button>` : ''}
             <button class="ghost small" data-bkdismiss="${esc(r.key)}">${esc(t('تجاهل'))}</button>
           </td></tr>`).join('')}
       </tbody></table></div>` : `<p class="muted">${esc(t('مفيش حاجة محتاجة مراجعة ✓'))}</p>`}
-      ${o.shopifyCostError ? `<p class="hint">${esc(t('ستر مش قادر يقرأ التكلفة من Shopify (محتاج صلاحية read_products). اكتبي التكلفة من «تكلفة المنتجات».'))}</p>` : ''}
+      ${o.shopifyCostError ? `<p class="hint">${esc(t('ستر مش قادر يقرأ التكلفة من Shopify (محتاج صلاحية read_products). اكتب التكلفة من «تكلفة المنتجات».'))}</p>` : ''}
     </div>`;
   if ($('#bkGoSetup')) $('#bkGoSetup').onclick = () => bkTab('setup');
   $('#bkPost').onclick = (e) => busy(e.target, async () => {
@@ -200,8 +200,8 @@ async function bkWalletAmount(btn, kind, title, hint) {
 
 async function bkRefund(btn, orderId) {
   const v = await askModal({
-    title: t('رجّعتي العربون'),
-    html: `<p class="hint">${esc(t('العربون كله بيرجع للعميلة من المحفظة اللي تختاريها. لو كان اتحسب «عربون محتجز» بيتعكس الأول.'))}</p>
+    title: t('رجّعت العربون'),
+    html: `<p class="hint">${esc(t('العربون كله بيرجع للعميلة من المحفظة اللي تختارها. لو كان اتحسب «عربون محتجز» بيتعكس الأول.'))}</p>
       <div class="row2">${field('رقم الأوردر', `<input id="mOrder" value="${esc(orderId)}" autocomplete="off" />`)}${field('رجع من', `<select id="mW">${walletOptions('vodafone_cash')}</select>`)}</div>${field('التاريخ', dateInput('mDay'))}`,
     read: (b) => {
       const id = latin($('#mOrder', b).value).replace(/^#/, '');
@@ -233,16 +233,16 @@ async function bkExpenses(body) {
         <div class="row2">${field('النوع', `<select id="exCat">${cats}</select>`)}${field('المبلغ', amountInput('exAmt'))}</div>
         <div class="row2">${field('اتدفع من', `<select id="exFrom">${walletOptions('cash', true)}</select>`)}${field('التاريخ', dateInput('exDay'))}</div>
         ${field('ملاحظة', '<input id="exNote" autocomplete="off" />')}
-        <label class="inline"><input type="checkbox" id="exAttach" /> ${esc(t('أرفقي صورة الإيصال'))}</label>
+        <label class="inline"><input type="checkbox" id="exAttach" /> ${esc(t('أرفق صورة الإيصال'))}</label>
         <p class="hint">${esc(t('القماش والخياطة بيدخلوا المخزون (تكلفة البضاعة بتطلع لما الأوردر يتسلّم). الشراء بالآجل من مورد يتسجّل من «الموردين».'))}</p>
-        <div class="actions"><button class="primary" id="exSave">${esc(t('سجّلي المصروف'))}</button></div>
+        <div class="actions"><button class="primary" id="exSave">${esc(t('سجّل المصروف'))}</button></div>
       </div>
       <div class="card">
         <h3>${esc(t('مصروفات متكررة'))}</h3>
-        <p class="hint">${esc(t('بتتسجّل لوحدها كل شهر في اليوم اللي تحدديه.'))}</p>
+        <p class="hint">${esc(t('بتتسجّل لوحدها كل شهر في اليوم اللي تحدده.'))}</p>
         ${rec.length ? `<table class="lines">${rec.map((r) => `<tr class="${r.is_active ? '' : 'muted'}"><td>${esc(r.name)}</td><td>${esc(t(CATEGORY_LABEL[r.category] || r.category))}</td><td class="num">${amt(r.amount)}</td>
           <td class="muted">${esc(t('يوم {d}', { d: r.day_of_month }))} · ${esc(t(WALLET_LABEL[r.paid_from] || r.paid_from))}</td>
-          <td>${r.is_active ? `<button class="ghost small" data-bkstop="${esc(r.id)}">${esc(t('وقّفيه'))}</button>` : esc(t('واقف'))}</td></tr>`).join('')}</table>` : `<p class="muted">${esc(t('مفيش لسه'))}</p>`}
+          <td>${r.is_active ? `<button class="ghost small" data-bkstop="${esc(r.id)}">${esc(t('وقّفه'))}</button>` : esc(t('واقف'))}</td></tr>`).join('')}</table>` : `<p class="muted">${esc(t('مفيش لسه'))}</p>`}
         <div class="actions"><button id="recAdd">${esc(t('مصروف متكرر جديد'))}</button></div>
       </div>
     </div>`;
@@ -258,7 +258,7 @@ async function bkExpenses(body) {
         <div class="row2">${field('اتدفع من', `<select id="mFrom">${walletOptions('bank', true)}</select>`)}${field('يوم في الشهر (1–28)', amountInput('mDayN', '1'))}</div>${field('يبدأ من شهر', `<input id="mStart" type="month" value="${todayIso().slice(0, 7)}" />`)}`,
       read: (b) => {
         const name = $('#mName', b).value.trim();
-        if (!name) throw new Error('اكتبي اسم المصروف');
+        if (!name) throw new Error('اكتب اسم المصروف');
         return { name, category: $('#mCat', b).value, amount: readAmount(b, 'mAmt'), paidFrom: $('#mFrom', b).value, dayOfMonth: Number(latin($('#mDayN', b).value)) || 1, startMonth: $('#mStart', b).value };
       },
     });
@@ -266,7 +266,7 @@ async function bkExpenses(body) {
   };
   body.onclick = (e) => {
     const b = e.target.closest('[data-bkstop]');
-    if (b && confirm(t('توقفي المصروف ده؟'))) bkDo(b, () => bk('stopRecurring', b.dataset.bkstop));
+    if (b && confirm(t('توقف المصروف ده؟'))) bkDo(b, () => bk('stopRecurring', b.dataset.bkstop));
   };
 }
 
@@ -275,12 +275,12 @@ async function bkSuppliers(body) {
   const o = await bk('overview');
   body.innerHTML = `
     <div class="actions bk-actions"><button class="primary" id="supAdd">${esc(t('مورد جديد'))}</button></div>
-    <div class="tablewrap bk-table"><table class="orders"><thead><tr><th>${esc(t('المورد'))}</th><th>${esc(t('عليكي له'))}</th><th></th></tr></thead><tbody>
+    <div class="tablewrap bk-table"><table class="orders"><thead><tr><th>${esc(t('المورد'))}</th><th>${esc(t('عليك له'))}</th><th></th></tr></thead><tbody>
       ${o.suppliers.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td class="num"><b>${amt(s.balance)}</b></td>
-        <td class="bk-rowbtns"><button class="small" data-bkbuy="${esc(s.account_id)}">${esc(t('شراء بالآجل'))}</button><button class="small" data-bkpay="${esc(s.account_id)}">${esc(t('دفعتي له'))}</button></td></tr>`).join('')}
+        <td class="bk-rowbtns"><button class="small" data-bkbuy="${esc(s.account_id)}">${esc(t('شراء بالآجل'))}</button><button class="small" data-bkpay="${esc(s.account_id)}">${esc(t('دفعت له'))}</button></td></tr>`).join('')}
     </tbody></table>${o.suppliers.length ? '' : `<div class="empty">${esc(t('مفيش موردين لسه'))}</div>`}</div>`;
   $('#supAdd').onclick = async (e) => {
-    const v = await askModal({ title: t('مورد جديد'), html: field('الاسم', '<input id="mName" autocomplete="off" />'), read: (b) => { const n = $('#mName', b).value.trim(); if (!n) throw new Error('اكتبي الاسم'); return n; } });
+    const v = await askModal({ title: t('مورد جديد'), html: field('الاسم', '<input id="mName" autocomplete="off" />'), read: (b) => { const n = $('#mName', b).value.trim(); if (!n) throw new Error('اكتب الاسم'); return n; } });
     if (v) await bkDo(e.target, () => bk('createSupplier', v));
   };
   body.onclick = async (e) => {
@@ -297,7 +297,7 @@ async function bkSuppliers(body) {
     }
     if (b.dataset.bkpay) {
       const v = await askModal({
-        title: t('دفعتي له'),
+        title: t('دفعت له'),
         html: `<div class="row2">${field('من محفظة', `<select id="mW">${walletOptions('cash')}</select>`)}${field('المبلغ', amountInput('mAmt'))}</div>${field('التاريخ', dateInput('mDay'))}`,
         read: (m) => ({ accountId: b.dataset.bkpay, wallet: $('#mW', m).value, amount: readAmount(m, 'mAmt'), day: readDay(m, 'mDay') }),
       });
@@ -310,8 +310,8 @@ async function bkSuppliers(body) {
 async function bkCosts(body) {
   const r = await bk('productList');
   body.innerHTML = `
-    <p class="hint bk-pad">${esc(t('تكلفة Shopify (حقل Cost per item) بتتاخد الأول. لو مش موجودة اكتبيها هنا، وبتتحفظ لما تسيبي الخانة.'))}</p>
-    ${r.shopifyError ? `<p class="hint bk-pad">${esc(t('ستر مش قادر يقرأ التكلفة من Shopify (محتاج صلاحية read_products). اكتبي التكلفة من «تكلفة المنتجات».'))}</p>` : ''}
+    <p class="hint bk-pad">${esc(t('تكلفة Shopify (حقل Cost per item) بتتاخد الأول. لو مش موجودة اكتبها هنا، وبتتحفظ لما تسيب الخانة.'))}</p>
+    ${r.shopifyError ? `<p class="hint bk-pad">${esc(t('ستر مش قادر يقرأ التكلفة من Shopify (محتاج صلاحية read_products). اكتب التكلفة من «تكلفة المنتجات».'))}</p>` : ''}
     <div class="tablewrap bk-table"><table class="orders"><thead><tr><th>${esc(t('المنتج'))}</th><th>SKU</th><th>${esc(t('اتباع'))}</th><th>${esc(t('تكلفة Shopify'))}</th><th>${esc(t('التكلفة في ستر'))}</th></tr></thead><tbody>
       ${r.products.map((p) => `<tr class="${p.shopifyCost == null && p.satrCost == null ? 'bk-missing' : ''}"><td>${esc(p.title)}</td><td class="muted" dir="ltr">${esc(p.sku)}</td><td class="num">${p.sold}</td>
         <td class="num">${p.shopifyCost != null ? amt(p.shopifyCost) : '—'}</td>
@@ -343,13 +343,13 @@ async function bkPartners(body) {
       ${o.partners.map((p) => `<tr><td><b>${esc(p.name)}</b></td>
         <td><input class="bk-share" type="text" inputmode="decimal" data-num data-id="${esc(p.id)}" value="${esc(String(num(p.share)))}" /></td>
         <td class="num">${amt(p.capital)}</td><td class="num">${amt(p.drawings)}</td>
-        <td class="bk-rowbtns"><button class="small" data-bkcap="${esc(p.capital_account_id)}">${esc(t('حطّي فلوس'))}</button><button class="small" data-bkdraw="${esc(p.drawings_account_id)}">${esc(t('سحب'))}</button></td></tr>`).join('')}
+        <td class="bk-rowbtns"><button class="small" data-bkcap="${esc(p.capital_account_id)}">${esc(t('حطّ فلوس'))}</button><button class="small" data-bkdraw="${esc(p.drawings_account_id)}">${esc(t('سحب'))}</button></td></tr>`).join('')}
     </tbody></table>${o.partners.length ? '' : `<div class="empty">${esc(t('مفيش شركاء لسه'))}</div>`}</div>`;
   $('#ptAdd').onclick = async (e) => {
     const v = await askModal({
       title: t('شريك جديد'),
       html: `<div class="row2">${field('الاسم', '<input id="mName" autocomplete="off" />')}${field('النسبة %', amountInput('mShare', '0'))}</div>`,
-      read: (b) => { const n = $('#mName', b).value.trim(); if (!n) throw new Error('اكتبي الاسم'); return { name: n, share: Number(latin($('#mShare', b).value)) || 0 }; },
+      read: (b) => { const n = $('#mName', b).value.trim(); if (!n) throw new Error('اكتب الاسم'); return { name: n, share: Number(latin($('#mShare', b).value)) || 0 }; },
     });
     if (v) await bkDo(e.target, () => bk('createPartner', v.name, v.share));
   };
@@ -357,7 +357,7 @@ async function bkPartners(body) {
     const year = new Date().getFullYear() - 1;
     const v = await askModal({
       title: t('توزيع ربح السنة'),
-      html: `<p class="hint">${esc(t('الربح بيتوزّع على رأس مال الشركاء حسب نسبهم. شوفي صافي الربح من التقارير الأول.'))}</p>
+      html: `<p class="hint">${esc(t('الربح بيتوزّع على رأس مال الشركاء حسب نسبهم. شوف صافي الربح من التقارير الأول.'))}</p>
         <div class="row2">${field('السنة', amountInput('mYear', String(year)))}${field('الربح اللي هيتوزّع', amountInput('mProfit'))}</div>${field('التاريخ', dateInput('mDay', `${year}-12-31`))}`,
       read: (b) => ({ year: Number(latin($('#mYear', b).value)), profit: readAmount(b, 'mProfit'), day: readDay(b, 'mDay') }),
     });
@@ -373,7 +373,7 @@ async function bkPartners(body) {
     if (!b || !(b.dataset.bkcap || b.dataset.bkdraw)) return;
     const capital = !!b.dataset.bkcap;
     const v = await askModal({
-      title: capital ? t('حطّي فلوس') : t('سحب'),
+      title: capital ? t('حطّ فلوس') : t('سحب'),
       html: `<div class="row2">${field(capital ? 'في محفظة' : 'من محفظة', `<select id="mW">${walletOptions('cash')}</select>`)}${field('المبلغ', amountInput('mAmt'))}</div>${field('التاريخ', dateInput('mDay'))}`,
       read: (m) => ({ partnerKind: capital ? 'capital' : 'drawing', accountId: b.dataset.bkcap || b.dataset.bkdraw, wallet: $('#mW', m).value, amount: readAmount(m, 'mAmt'), day: readDay(m, 'mDay') }),
     });
@@ -387,8 +387,8 @@ async function bkMeta(body) {
   body.innerHTML = `
     <div class="card bk-pad-card">
       <h3>${esc(t('إعلانات Meta'))}</h3>
-      <p class="hint">${esc(t('صدّري من Ads Manager تقرير بالأيام (Day + Amount spent) كـ CSV أو Excel. كل يوم بيتسجّل مصروف على البطاقة. لو رفعتي نفس الملف تاني مفيش حاجة بتتكرر، واليوم اللي رقمه اتغيّر بيتعكس ويتسجّل من جديد.'))}</p>
-      <div class="actions"><button class="primary" id="metaImport">${esc(t('ارفعي ملف الإعلانات'))}</button></div>
+      <p class="hint">${esc(t('صدّر من Ads Manager تقرير بالأيام (Day + Amount spent) كـ CSV أو Excel. كل يوم بيتسجّل مصروف على البطاقة. لو رفعت نفس الملف تاني مفيش حاجة بتتكرر، واليوم اللي رقمه اتغيّر بيتعكس ويتسجّل من جديد.'))}</p>
+      <div class="actions"><button class="primary" id="metaImport">${esc(t('ارفع ملف الإعلانات'))}</button></div>
     </div>
     ${r ? `<div class="card"><h3>${esc(r.fileName)}</h3>
       <p>${esc(t('اتسجّل {p} يوم، واتعكس {r}.', { p: r.posted, r: r.reversed }))}${r.errors.length ? ' ' + esc(t('سطور مش مفهومة: {lines}', { lines: r.errors.map((x) => x.line).join(LIST_SEP) })) : ''}${r.reviews ? ' ' + esc(t('في حاجات اتحطت في «محتاج مراجعة».')) : ''}</p>
@@ -413,7 +413,7 @@ async function bkReports(body) {
       ${field('من', `<input id="rpFrom" type="date" value="${esc(rs.from)}" />`)}
       ${field('إلى', `<input id="rpTo" type="date" value="${esc(rs.to)}" />`)}
       <label id="rpAccWrap" class="${rs.kind === 'gl' ? '' : 'hidden'}">${esc(t('الحساب'))}<select id="rpAcc">${accounts.map((a) => `<option value="${esc(a.id)}" ${rs.accountId === a.id ? 'selected' : ''}>${esc(a.code + ' ' + accountName(a))}</option>`).join('')}</select></label>
-      <div class="actions"><button class="primary" id="rpShow">${esc(t('اعرضي'))}</button><button class="ghost" id="rpExport">${esc(t('تصدير Excel (عربي + إنجليزي)'))}</button></div>
+      <div class="actions"><button class="primary" id="rpShow">${esc(t('اعرض'))}</button><button class="ghost" id="rpExport">${esc(t('تصدير Excel (عربي + إنجليزي)'))}</button></div>
     </div>
     <div id="rpOut"></div>`;
   const read = () => {
@@ -444,12 +444,12 @@ async function bkEntries(body) {
   const [list, accounts] = await Promise.all([bk('recentEntries', 150), bkAccounts()]);
   const accById = new Map(accounts.map((a) => [a.id, a]));
   body.innerHTML = `
-    <div class="actions bk-actions"><button class="primary" id="enManual">${esc(t('قيد يدوي'))}</button><span class="muted">${esc(t('آخر 150 قيد. القيد مش بيتمسح؛ لو فيه غلط اعكسيه.'))}</span></div>
+    <div class="actions bk-actions"><button class="primary" id="enManual">${esc(t('قيد يدوي'))}</button><span class="muted">${esc(t('آخر 150 قيد. القيد مش بيتمسح؛ لو فيه غلط اعكسه.'))}</span></div>
     <div class="tablewrap bk-table"><table class="orders"><thead><tr><th>#</th><th>${esc(t('التاريخ'))}</th><th>${esc(t('النوع'))}</th><th>${esc(t('البيان'))}</th><th>${esc(t('الحالة'))}</th><th></th></tr></thead><tbody>
       ${list.map((e) => `<tr data-entry="${esc(e.id)}"><td class="num">${e.entry_no}</td><td class="num">${esc(e.entry_date)}</td><td>${esc(t(SOURCE_TEXT[e.source_type] || e.source_type))}</td>
         <td>${esc(e.description || '')}${e.attachment ? ` <button class="ghost small" data-bkatt="${esc(e.idempotency_key)}" title="${esc(t('الإيصال'))}">📎</button>` : ''}</td>
         <td>${e.status === 'reversed' ? `<span class="badge small">${esc(t('اتعكس'))}</span>` : ''}</td>
-        <td>${e.status === 'posted' && e.source_type !== 'reversal' ? `<button class="ghost small" data-bkrev="${esc(e.id)}" data-bkauto="${ORDER_AUTO_TYPES.has(e.source_type) ? '1' : ''}">${esc(t('اعكسي'))}</button>` : ''}</td></tr>
+        <td>${e.status === 'posted' && e.source_type !== 'reversal' ? `<button class="ghost small" data-bkrev="${esc(e.id)}" data-bkauto="${ORDER_AUTO_TYPES.has(e.source_type) ? '1' : ''}">${esc(t('اعكس'))}</button>` : ''}</td></tr>
         <tr class="bk-lines hidden" data-lines="${esc(e.id)}"><td colspan="6"></td></tr>`).join('')}
     </tbody></table>${list.length ? '' : `<div class="empty">${esc(t('مفيش قيود لسه'))}</div>`}</div>`;
   const focus = bkState.focusEntry;
@@ -523,22 +523,22 @@ async function bkSetup(body) {
   const months = (info.periods || []).slice().reverse();
   body.innerHTML = `
     ${info.openingPosted ? '' : `<div class="card bk-warn" id="opReminder"><b>${esc(t('تذكير: الأرصدة الافتتاحية لسه ما اتسجّلتش، ولحد ما تتسجّل مفيش أي قيد بيتسجّل.'))}</b>
-      <p>${esc(t('يوم {d}: اختاري تاريخ البداية، هاتي عرابين الأوردرات المفتوحة، واكتبي الأرصدة الحقيقية للخزينة وفودافون كاش والبنك والكريدت كارد، وتحصيل بلاك هورس، والمخزون (اللي في المخزن + القطع اللي مع بلاك هورس).', { d: info.booksStart || '2027-01-01' }))}</p></div>`}
+      <p>${esc(t('يوم {d}: اختار تاريخ البداية، هات عرابين الأوردرات المفتوحة، واكتب الأرصدة الحقيقية للخزينة وفودافون كاش والبنك والكريدت كارد، وتحصيل بلاك هورس، والمخزون (اللي في المخزن + القطع اللي مع بلاك هورس).', { d: info.booksStart || '2027-01-01' }))}</p></div>`}
     <div class="form-grid bk-grid">
       <div class="card">
         <h3>${esc(t('بداية الدفاتر والأرصدة الافتتاحية'))}</h3>
         ${info.openingPosted
-          ? `<p>${esc(t('الدفاتر بادئة من {d} والأرصدة الافتتاحية متسجّلة ✓', { d: info.booksStart }))}</p><p class="hint">${esc(t('لو عايزة تغيّريها: اعكسي قيد «أرصدة افتتاحية» من «القيود» وسجّليها تاني.'))}</p>`
+          ? `<p>${esc(t('الدفاتر بادئة من {d} والأرصدة الافتتاحية متسجّلة ✓', { d: info.booksStart }))}</p><p class="hint">${esc(t('لو عايز تغيّرها: اعكس قيد «أرصدة افتتاحية» من «القيود» وسجّلها تاني.'))}</p>`
           : `<p class="hint">${esc(t('الأرصدة يوم البداية: الفلوس في كل محفظة، اللي عند بلاك هورس، المخزون (اللي في المخزن + تكلفة القطع اللي مع بلاك هورس لسه ما اتسلّمتش)، والعرابين لكل أوردر مفتوح لوحده.'))}</p>
             ${field('تاريخ البداية', `<input id="opStart" type="date" value="${esc(info.booksStart || '2027-01-01')}" />`)}
-            <div class="actions"><button id="opPrefill">${esc(t('هاتي العرابين والقطع اللي في الطريق من الأوردرات'))}</button></div>
+            <div class="actions"><button id="opPrefill">${esc(t('هات العرابين والقطع اللي في الطريق من الأوردرات'))}</button></div>
             <div id="opForm"></div>`}
       </div>
       <div class="card">
         <h3>${esc(t('قفل الشهور'))}</h3>
         <p class="hint">${esc(t('الشهر المقفول مفيش فيه قيود جديدة. اللي يحصل بعد القفل بيروح «محتاج مراجعة».'))}</p>
         ${field('الشهر', `<input id="pdMonth" type="month" value="${esc(bkPrevMonth())}" max="${esc(bkPrevMonth())}" />`)}
-        <div class="actions"><button id="pdClose">${esc(t('اقفلي الشهر'))}</button><button class="ghost" id="pdReopen">${esc(t('افتحي الشهر تاني'))}</button></div>
+        <div class="actions"><button id="pdClose">${esc(t('اقفل الشهر'))}</button><button class="ghost" id="pdReopen">${esc(t('افتح الشهر تاني'))}</button></div>
         ${months.length ? `<table class="lines">${months.slice(0, 12).map((p) => `<tr><td class="num">${esc(p.month)}</td><td>${p.status === 'closed' ? `<span class="badge small">${esc(t('مقفول'))}</span>` : esc(t('مفتوح'))}</td></tr>`).join('')}</table>` : ''}
       </div>
       <div class="card">
@@ -550,18 +550,18 @@ async function bkSetup(body) {
       </div>
       <div class="card">
         <h3>${esc(t('جرد المخزون'))}</h3>
-        <p class="hint">${esc(t('رصيد المخزون في الدفاتر دلوقتي: {v}. اكتبي قيمة اللي في المخزن فعلاً بالتكلفة والفرق بيتسجّل.', { v: uiMoney(num(o.inventory)) }))}</p>
+        <p class="hint">${esc(t('رصيد المخزون في الدفاتر دلوقتي: {v}. اكتب قيمة اللي في المخزن فعلاً بالتكلفة والفرق بيتسجّل.', { v: uiMoney(num(o.inventory)) }))}</p>
         <div class="row2">${field('القيمة بعد الجرد', amountInput('scVal'))}${field('التاريخ', dateInput('scDay'))}</div>
-        <div class="actions"><button id="scSave">${esc(t('سجّلي الجرد'))}</button></div>
+        <div class="actions"><button id="scSave">${esc(t('سجّل الجرد'))}</button></div>
       </div>
     </div>`;
   if (!info.openingPosted) {
     $('#opPrefill').onclick = (e) => busy(e.target, async () => bkOpeningForm(await bk('openingPrefill', $('#opStart').value), o));
     bkOpeningForm(null, o);
   }
-  $('#pdClose').onclick = (e) => { if (confirm(t('تقفلي شهر {m}؟', { m: $('#pdMonth').value }))) bkDo(e.target, () => bk('closeMonth', $('#pdMonth').value), t('اتقفل ✓')); };
+  $('#pdClose').onclick = (e) => { if (confirm(t('تقفل شهر {m}؟', { m: $('#pdMonth').value }))) bkDo(e.target, () => bk('closeMonth', $('#pdMonth').value), t('اتقفل ✓')); };
   $('#pdReopen').onclick = async (e) => {
-    const why = await askModal({ title: t('افتحي الشهر تاني'), html: field('السبب', '<input id="mWhy" autocomplete="off" />'), read: (m) => { const w = $('#mWhy', m).value.trim(); if (!w) throw new Error('اكتبي سبب فتح الشهر'); return w; } });
+    const why = await askModal({ title: t('افتح الشهر تاني'), html: field('السبب', '<input id="mWhy" autocomplete="off" />'), read: (m) => { const w = $('#mWhy', m).value.trim(); if (!w) throw new Error('اكتب سبب فتح الشهر'); return w; } });
     if (why) await bkDo(e.target, () => bk('reopenMonth', $('#pdMonth').value, why), t('اتفتح ✓'));
   };
   $('#wAdd').onclick = () => $('#wMap').insertAdjacentHTML('beforeend', bkGwRow('', 'bank'));
@@ -592,16 +592,16 @@ function bkOpeningForm(pre, o) {
   const deps = pre ? pre.deposits : [];
   $('#opForm').innerHTML = `
     <div class="row2">${field(WALLET_LABEL.cash, amountInput('opCash'))}${field(WALLET_LABEL.vodafone_cash, amountInput('opVf'))}</div>
-    <div class="row2">${field(WALLET_LABEL.bank, amountInput('opBank'))}${field('عند بلاك هورس (لو ستر مديون لهم اكتبيه بالسالب)', amountInput('opCourier'))}</div>
+    <div class="row2">${field(WALLET_LABEL.bank, amountInput('opBank'))}${field('عند بلاك هورس (لو ستر مديون لهم اكتبه بالسالب)', amountInput('opCourier'))}</div>
     <div class="row2">${field('المخزون في المخزن', amountInput('opStock'))}${field('قطع مع بلاك هورس لسه ما اتسلّمتش (بالتكلفة)', amountInput('opTransit', pre ? pre.inTransit : ''))}</div>
     ${pre && pre.missingCost.length ? `<p class="hint">${esc(t('أوردرات في الطريق من غير تكلفة: {list}', { list: pre.missingCost.join(LIST_SEP) }))}</p>` : ''}
     ${field('على البطاقة (إعلانات لسه ما اتسدّتش)', amountInput('opCard'))}
-    ${o.suppliers.length ? `<h4>${esc(t('عليكي للموردين'))}</h4>${o.suppliers.map((s) => field(s.name, `<input class="op-sup" data-id="${esc(s.account_id)}" type="text" inputmode="decimal" data-num />`)).join('')}` : ''}
+    ${o.suppliers.length ? `<h4>${esc(t('عليك للموردين'))}</h4>${o.suppliers.map((s) => field(s.name, `<input class="op-sup" data-id="${esc(s.account_id)}" type="text" inputmode="decimal" data-num />`)).join('')}` : ''}
     ${o.partners.length ? `<h4>${esc(t('رأس مال الشركاء'))}</h4>${o.partners.map((p) => field(p.name, `<input class="op-part" data-id="${esc(p.capital_account_id)}" type="text" inputmode="decimal" data-num />`)).join('')}` : ''}
     <h4>${esc(t('العرابين لكل أوردر مفتوح'))}</h4>
     ${deps.length ? `<table class="lines">${deps.map((d) => `<tr><td><span class="ordname">${esc(d.name)}</span>${d.paid ? ` <span class="badge small">${esc(t('مدفوع كله'))}</span>` : ''}</td><td><input class="op-dep" data-id="${esc(d.id)}" data-name="${esc(d.name)}" type="text" inputmode="decimal" data-num value="${esc(d.amount)}" /></td></tr>`).join('')}</table>`
-      : `<p class="muted">${esc(pre ? t('مفيش أوردرات مفتوحة عليها عربون يوم البداية') : t('دوسي «هاتي العرابين…» فوق'))}</p>`}
-    <div class="actions"><button class="primary" id="opSave">${esc(t('سجّلي الأرصدة الافتتاحية'))}</button></div>`;
+      : `<p class="muted">${esc(pre ? t('مفيش أوردرات مفتوحة عليها عربون يوم البداية') : t('دوس «هات العرابين…» فوق'))}</p>`}
+    <div class="actions"><button class="primary" id="opSave">${esc(t('سجّل الأرصدة الافتتاحية'))}</button></div>`;
   $('#opSave').onclick = (e) => {
     const val = (id) => latin($('#' + id).value) || '0';
     const inventory = (Number(val('opStock')) + Number(val('opTransit'))).toFixed(2);
@@ -611,7 +611,7 @@ function bkOpeningForm(pre, o) {
       partners: $$('.op-part').map((i) => ({ accountId: i.dataset.id, amount: latin(i.value) || '0' })),
       deposits: $$('.op-dep').map((i) => ({ id: i.dataset.id, name: i.dataset.name, amount: latin(i.value) || '0' })),
     };
-    if (!confirm(t('تسجّلي الأرصدة الافتتاحية بتاريخ {d}؟ بعدها الترحيل الأوتوماتيك هيبدأ.', { d: v.booksStart }))) return;
+    if (!confirm(t('تسجّل الأرصدة الافتتاحية بتاريخ {d}؟ بعدها الترحيل الأوتوماتيك هيبدأ.', { d: v.booksStart }))) return;
     bkDo(e.target, () => bk('postOpening', v), t('اتسجّلت الأرصدة الافتتاحية ✓'));
   };
 }

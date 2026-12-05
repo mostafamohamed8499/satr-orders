@@ -110,7 +110,7 @@
         return { tags: [TAGS.delivered], metafields: { delivered_at: at } };
       case 'returned': {
         const reason = String(payload.reason || '');
-        if (!REASON_LABEL[reason]) throw new Error('اختاري سبب المرتجع');
+        if (!REASON_LABEL[reason]) throw new Error('اختار سبب المرتجع');
         return { tags: [TAGS.returned], metafields: { return_reason: reason, returned_at: at } };
       }
       case 'returnReceived':

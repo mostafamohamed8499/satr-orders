@@ -87,8 +87,8 @@
     configured: acctMode !== 'not_configured', signedIn: ['ok', 'offline', 'paused'].includes(acctMode), email: 'satr@example.com', shopName: 'ستر', orgId: 'x',
     state: acctMode,
     message: acctMode === 'paused'
-      ? (isEn ? 'The Supabase project is paused (free projects pause by themselves after 7 days without use). Open supabase.com/dashboard, pick the project, click "Restore project", wait two minutes, then click "Reconnect".' : 'مشروع Supabase واقف (المشاريع المجانية بتقف لوحدها بعد 7 أيام من غير استخدام). افتحي supabase.com/dashboard، اختاري المشروع، ودوسي «Restore project»، واستني دقيقتين وبعدين دوسي «اتصال تاني».')
-      : acctMode === 'offline' ? (isEn ? 'No internet. What you enter in accounting is saved on this computer and sent by itself when the internet is back.' : 'مفيش إنترنت. اللي بتكتبيه في الحسابات بيتحفظ على الجهاز ويتبعت لوحده لما النت يرجع.') : '',
+      ? (isEn ? 'The Supabase project is paused (free projects pause by themselves after 7 days without use). Open supabase.com/dashboard, pick the project, click "Restore project", wait two minutes, then click "Reconnect".' : 'مشروع Supabase واقف (المشاريع المجانية بتقف لوحدها بعد 7 أيام من غير استخدام). افتح supabase.com/dashboard، اختار المشروع، ودوس «Restore project»، واستنى دقيقتين وبعدين دوس «اتصال تاني».')
+      : acctMode === 'offline' ? (isEn ? 'No internet. What you enter in accounting is saved on this computer and sent by itself when the internet is back.' : 'مفيش إنترنت. اللي بتكتبه في الحسابات بيتحفظ على الجهاز ويتبعت لوحده لما النت يرجع.') : '',
     queued: acctMode === 'offline' ? 2 : 0,
     failed: acctMode === 'ok' ? [{ id: 'f1', label: 'مصروف تغليف', error: 'period 2026-11 is closed', at: new Date().toISOString() }] : [],
     lastBackup: '2026-12-04', backupDir: '/Users/satr/Documents/Satr Backups', lastPingAt: now, restoring: false,

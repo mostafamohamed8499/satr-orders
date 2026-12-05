@@ -542,7 +542,7 @@ module.exports = async function accountingTests(test) {
       // The rent was posted for 2026-02 under its old id: the restored one starts in March.
       const rec = await shopB.client.selectAll('recurring_expenses', `org_id=eq.${shopB.orgId()}&name=eq.${encodeURIComponent('إيجار')}`);
       assert.strictEqual(String(rec[0].start_month).slice(0, 10), '2026-03-01');
-      await assert.rejects(() => shopB.runRestore(p.token), /اختاري ملف النسخة تاني/, 'a token is used once');
+      await assert.rejects(() => shopB.runRestore(p.token), /اختار ملف النسخة تاني/, 'a token is used once');
     });
 
     await test('e2e: a restore cut off by the internet continues where it stopped, without duplicates', async () => {
@@ -611,7 +611,7 @@ module.exports = async function accountingTests(test) {
       assert.ok(!st.signedIn && st.state === 'signed_out' && !st.orgId);
       await shopG.ping({ force: true });
       assert.strictEqual(shopG.status().state, 'signed_out');
-      assert.throws(() => shopG.orgId(), /سجّلي دخول/);
+      assert.throws(() => shopG.orgId(), /سجّل دخول/);
     });
 
 

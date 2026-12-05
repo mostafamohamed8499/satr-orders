@@ -7,8 +7,8 @@
 const acctState = { status: null };
 
 const ACCT_STATE_TEXT = {
-  not_configured: () => t('مش متوصّل — حطي رابط المشروع والـ anon key'),
-  signed_out: () => t('متوصّل — سجّلي دخول'),
+  not_configured: () => t('مش متوصّل — حط رابط المشروع والـ anon key'),
+  signed_out: () => t('متوصّل — سجّل دخول'),
   ok: () => t('متوصّل'),
   offline: () => t('مفيش إنترنت'),
   paused: () => t('مشروع Supabase واقف'),
@@ -28,7 +28,7 @@ function renderAcct(st) {
 
   const s = state.settings || {};
   if (document.activeElement !== $('#sAcctUrl')) $('#sAcctUrl').value = s.supabaseUrl || '';
-  $('#sAcctKey').placeholder = s.supabaseAnonKey ? t('محفوظ — سيبيه فاضي') : 'sb_publishable_…';
+  $('#sAcctKey').placeholder = s.supabaseAnonKey ? t('محفوظ — سيبه فاضي') : 'sb_publishable_…';
 
   $('#acctLogin').classList.toggle('hidden', !st.configured || st.signedIn);
   $('#acctUser').classList.toggle('hidden', !st.signedIn);
@@ -39,8 +39,8 @@ function renderAcct(st) {
   const failed = $('#acctFailed');
   failed.innerHTML = (st.failed || [])
     .map((f) => `<li><span>${esc(t('اترفضت: {label} — {error}', { label: f.label || '—', error: f.error || '' }))}</span>` +
-      `<button type="button" class="small" data-acct-retry="${esc(f.id)}">${esc(t('جرّبي تاني'))}</button>` +
-      `<button type="button" class="ghost small" data-acct-dismiss="${esc(f.id)}">${esc(t('شيليها'))}</button></li>`)
+      `<button type="button" class="small" data-acct-retry="${esc(f.id)}">${esc(t('جرّب تاني'))}</button>` +
+      `<button type="button" class="ghost small" data-acct-dismiss="${esc(f.id)}">${esc(t('شيلها'))}</button></li>`)
     .join('');
   failed.classList.toggle('hidden', !(st.failed || []).length);
 
@@ -93,7 +93,7 @@ async function acctRestore(btn) {
       html: `<p>${esc(t('النسخة: {file}', { file: p.file }))}</p>` +
         `<p>${esc(t('معمولة: {at}', { at: new Date(s.createdAt).toLocaleString(LOCALE) }))}</p>` +
         `<p>${esc(t('{n} قيد، من {from} لـ {to}', { n: s.entries, from: s.firstDate || '—', to: s.lastDate || '—' }))}</p>` +
-        `<p class="hint">${esc(t('القيود هتتسجّل تاني بنفس أرقامها وتواريخها. ده بيشتغل بس لو حسابات المحل على Supabase فاضية (مثلاً بعد ما المشروع اتمسح أو اتعمل جديد). لو النت قطع في النص، اعمليها تاني وهتكمّل من مكانها.'))}</p>`,
+        `<p class="hint">${esc(t('القيود هتتسجّل تاني بنفس أرقامها وتواريخها. ده بيشتغل بس لو حسابات المحل على Supabase فاضية (مثلاً بعد ما المشروع اتمسح أو اتعمل جديد). لو النت قطع في النص، اعملها تاني وهتكمّل من مكانها.'))}</p>`,
     });
     if (!ok) return;
     const off = window.satr.onAcctRestoreProgress((pr) => { btn.textContent = t('بيسترجع… {step}/{of}', { step: pr.step, of: pr.of }); });

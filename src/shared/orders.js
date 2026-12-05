@@ -121,7 +121,7 @@
     const pay = `عن طريق فودافون كاش / إنستاباي على الرقم: ${settings.paymentNumber || '01011628139'}`;
     let depositLines;
     if (d.paid > 0 && d.remaining === 0) {
-      depositLines = [`✅ استلمنا العربون ${money(d.paid)}، شكراً ليكي 🤍`, `الباقي ${money(d.cod)} يُدفع عند الاستلام.`];
+      depositLines = [`✅ استلمنا العربون ${money(d.paid)}، شكراً ليك 🤍`, `الباقي ${money(d.cod)} يُدفع عند الاستلام.`];
     } else if (d.paid > 0) {
       depositLines = [
         `✅ استلمنا ${money(d.paid)} من العربون، والعربون المطلوب ${money(d.required)} (${perPiece} × ${pieces} ${pieces === 1 ? 'قطعة' : 'قطع'})`,

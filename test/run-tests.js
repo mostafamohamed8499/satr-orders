@@ -623,8 +623,8 @@ const rawOrder = (over = {}) => ({
   await test('each action writes its tag and metafields; returned needs a reason, settled a valid date', () => {
     const now = new Date('2026-12-04T09:00:00Z');
     assert.deepStrictEqual(LC.planAction('delivered', {}, now), { tags: ['delivered'], metafields: { delivered_at: '2026-12-04T09:00:00.000Z' } });
-    assert.throws(() => LC.planAction('returned', {}), /اختاري سبب المرتجع/);
-    assert.throws(() => LC.planAction('returned', { reason: 'hacked' }), /اختاري سبب المرتجع/);
+    assert.throws(() => LC.planAction('returned', {}), /اختار سبب المرتجع/);
+    assert.throws(() => LC.planAction('returned', { reason: 'hacked' }), /اختار سبب المرتجع/);
     assert.deepStrictEqual(LC.planAction('returned', { reason: 'refused' }, now).metafields, { return_reason: 'refused', returned_at: '2026-12-04T09:00:00.000Z' });
     assert.deepStrictEqual(LC.planAction('returnReceived', {}, now).tags, ['return-received']);
     const st = LC.planAction('settled', { date: '2026-12-03', ref: ' TR-55 ' }, now);

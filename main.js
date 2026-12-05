@@ -241,7 +241,7 @@ handle('areas:list', () => AREAS);
 // Every change goes to Shopify first; the UI gets the order only after Shopify confirms (re-read).
 handle('orders:markDeposit', async (id, amount, wallet) => {
   requireId(id);
-  if (wallet && !['cash', 'vodafone_cash', 'bank'].includes(wallet)) throw new Error(t('اختاري المحفظة'));
+  if (wallet && !['cash', 'vodafone_cash', 'bank'].includes(wallet)) throw new Error(t('اختار المحفظة'));
   // Which wallet the deposit arrived in (for the books) is written before the tag, so the sync
   // that sees the tag already knows the wallet. A lower amount corrects a typo (old tag removed).
   await client.setDeposit(await client.order(id), amount, wallet);
@@ -371,7 +371,7 @@ handle('reports:export', async (kind, from, to) => {
   try {
     fs.writeFileSync(outPath, await writeWorkbook([{ name: title, headers, rows, rtl: !I.isEn() }]));
   } catch (e) {
-    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفليه أو اختاري اسم تاني وجرّبي تاني.'));
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرّب تاني.'));
     throw e;
   }
   shell.showItemInFolder(outPath);
@@ -497,7 +497,7 @@ handle('bh:export', async (rows) => {
     } catch (e) {
       // Windows: EBUSY/EPERM when a file with that name is open in Excel.
       if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) {
-        throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفليه أو اختاري اسم تاني وجرّبي تاني.'));
+        throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرّب تاني.'));
       }
       throw e;
     }
@@ -608,7 +608,7 @@ handle('app:setLoginItem', (enabled) => {
 // ---------------- accounting (Supabase) ----------------
 // Every Supabase call happens here in the main process; the window only gets results.
 const acct = () => {
-  if (!accounting) throw new Error(t('البرنامج لسه بيفتح، جرّبي كمان ثانية'));
+  if (!accounting) throw new Error(t('البرنامج لسه بيفتح، جرّب كمان ثانية'));
   return accounting;
 };
 handle('acct:status', () => acct().status());
@@ -633,7 +633,7 @@ handle('acct:backupNow', async () => {
 });
 handle('acct:chooseBackupDir', async () => {
   const r = await dialog.showOpenDialog(win, {
-    title: t('اختاري فولدر النسخ الاحتياطية'),
+    title: t('اختار فولدر النسخ الاحتياطية'),
     defaultPath: acct().backupDir(),
     properties: ['openDirectory', 'createDirectory'],
   });
@@ -672,7 +672,7 @@ const BOOKS_METHODS = new Set([
   'entryLines', 'reverse', 'report', 'markManual',
 ]);
 const booksSvc = () => {
-  if (!books) throw new Error(t('البرنامج لسه بيفتح، جرّبي كمان ثانية'));
+  if (!books) throw new Error(t('البرنامج لسه بيفتح، جرّب كمان ثانية'));
   return books;
 };
 /** Database / connection errors in the interface language. */
@@ -749,7 +749,7 @@ handle('books:exportReport', async (kind, from, to, opts = {}) => {
   try {
     fs.writeFileSync(outPath, await writeWorkbook([sheet(ar, true), { ...sheet(en, false), name: `${en.title.slice(0, 27)} EN` }]));
   } catch (e) {
-    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفليه أو اختاري اسم تاني وجرّبي تاني.'));
+    if (['EBUSY', 'EPERM', 'EACCES'].includes(e.code)) throw new Error(t('مش قادر أحفظ الملف — غالباً مفتوح في Excel. اقفله أو اختار اسم تاني وجرّب تاني.'));
     throw e;
   }
   shell.showItemInFolder(outPath);

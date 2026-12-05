@@ -20,10 +20,10 @@ const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() +
 function errorMessage(e) {
   if (!e) return '';
   switch (e.kind) {
-    case 'offline': return t('مفيش إنترنت. اللي بتكتبيه في الحسابات بيتحفظ على الجهاز ويتبعت لوحده لما النت يرجع.');
-    case 'paused': return t('مشروع Supabase واقف (المشاريع المجانية بتقف لوحدها بعد 7 أيام من غير استخدام). افتحي supabase.com/dashboard، اختاري المشروع، ودوسي «Restore project»، واستني دقيقتين وبعدين دوسي «اتصال تاني».');
-    case 'auth': return e.code === 'invalid_credentials' ? t('الإيميل أو الباسورد غلط') : t('الدخول انتهى. سجّلي دخول تاني من الإعدادات ← الحسابات.');
-    case 'config': return t('حطي رابط مشروع Supabase والـ anon key في الإعدادات ← الحسابات');
+    case 'offline': return t('مفيش إنترنت. اللي بتكتبه في الحسابات بيتحفظ على الجهاز ويتبعت لوحده لما النت يرجع.');
+    case 'paused': return t('مشروع Supabase واقف (المشاريع المجانية بتقف لوحدها بعد 7 أيام من غير استخدام). افتح supabase.com/dashboard، اختار المشروع، ودوس «Restore project»، واستنى دقيقتين وبعدين دوس «اتصال تاني».');
+    case 'auth': return e.code === 'invalid_credentials' ? t('الإيميل أو الباسورد غلط') : t('الدخول انتهى. سجّل دخول تاني من الإعدادات ← الحسابات.');
+    case 'config': return t('حط رابط مشروع Supabase والـ anon key في الإعدادات ← الحسابات');
     case 'db': return e.code === '42501' ? t('مش مسموح لحسابك بالعملية دي') : t('قاعدة البيانات رفضت العملية: {error}', { error: e.message });
     default: return t('خطأ في الاتصال بـ Supabase: {error}', { error: e.message });
   }
@@ -178,7 +178,7 @@ class Accounting extends EventEmitter {
 
   orgId() {
     const id = this.settings.load().acctOrgId;
-    if (!id) throw new Error(t('سجّلي دخول الحسابات الأول من الإعدادات'));
+    if (!id) throw new Error(t('سجّل دخول الحسابات الأول من الإعدادات'));
     return id;
   }
 
@@ -336,7 +336,7 @@ class Accounting extends EventEmitter {
    * holds an unfinished restore of this same backup (then it continues where it stopped).
    */
   async runRestore(token, onProgress = () => {}) {
-    if (!this.pendingRestore || this.pendingRestore.token !== token) throw new Error(t('اختاري ملف النسخة تاني'));
+    if (!this.pendingRestore || this.pendingRestore.token !== token) throw new Error(t('اختار ملف النسخة تاني'));
     const b = this.pendingRestore.backup;
     const org = this.orgId();
     const c = this.client;
