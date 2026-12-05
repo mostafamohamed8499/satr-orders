@@ -380,6 +380,26 @@ module.exports = async function booksTests(test) {
       assert.strictEqual((await setl()).filter((e) => /BH-1/.test(e.description)).length, 2);
     });
 
+    await test('books e2e: an all-returns Black Horse statement posts its fees entry (س6 «كشف كله مرتجعات»), and only once', async () => {
+      const LC = require('../src/shared/lifecycle');
+      const ret = (n, phone) => ({ id: `gid://shopify/Order/${n}`, legacyId: String(n), name: `#${n}`, phone, total: 470, items: [{ title: 'خمار', quantity: 1, price: 400 }],
+        tags: ['deposit-200', 'shipped', 'returned'] });
+      const table = [['رقم الأوردر', 'المحصل', 'رسوم المرتجع'], ['7001', '0', '35'], ['7002', '0', '35']];
+      const parsed = LC.parseStatement(table);
+      const matches = LC.matchStatement(parsed.rows, [ret(7001, '01001112221'), ret(7002, '01001112222')]);
+      assert.deepStrictEqual(matches.map((m) => m.status), ['blocked', 'blocked'], 'returned orders cannot be marked «اتحصّل»');
+      const st = { fileName: 'returns-week.xlsx', matches, feeColumns: true, picked: new Set() };
+      // Nothing to mark on Shopify (res.done is empty), but the statement still charged 70 in return fees.
+      const payload = LC.statementBooks(st, []);
+      assert.ok(payload, 'an all-returns statement still has something for the books');
+      eq(payload.received, 0); eq(payload.returnFees, 70);
+      const r = await books.settle({ ...payload, ref: 'returns-week', day: '2026-11-09', wallet: 'bank' });
+      assert.strictEqual(r.entries, 1, 'the fees entry only, no transfer');
+      const fees = (await entries()).filter((e) => e.source_type === 'settlement_fees' && /returns-week/.test(e.description));
+      assert.strictEqual(fees.length, 1);
+      assert.ok((await books.settle({ ...payload, ref: 'returns-week', day: '2026-11-09', wallet: 'bank' })).duplicate, 'the same statement again: «اتسجّل قبل كده»');
+    });
+
     await test('books e2e: a settlement while Supabase is paused or offline waits in the queue (§4) and is sent when it is back', async () => {
       // A fresh service (app restarted) knows the books only from disk.
       const b6 = new Books({ accounting: acct, getOrders: () => [], userData: dir, now: clock, getShopify: () => shop });

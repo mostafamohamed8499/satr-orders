@@ -468,6 +468,7 @@
     'الفرق': 'Difference',
     'هيتعلّم اتسلّم': 'will be marked delivered',
     'تأكيد تحصيل {n} أوردر — {amount}': 'Confirm settlement of {n} orders — {amount}',
+    'سجّل رسوم المرتجعات في الحسابات — {amount}': 'Record the return fees in the books — {amount}',
     'إلغاء': 'Cancel',
     'اتحصّل {n} أوردر ✓': 'Settled {n} orders ✓',
     'تصدير التحصيل': 'Export settlements',

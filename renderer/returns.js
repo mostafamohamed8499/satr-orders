@@ -349,6 +349,9 @@ function renderStatement() {
   const count = (s) => st.matches.filter((m) => m.status === s).length;
   const picked = st.matches.filter((m) => st.picked.has(m.line));
   const pickedTotal = picked.reduce((s, m) => s + m.collected, 0);
+  // What the books would get if every picked order is marked; an all-returns statement has only its fees.
+  const preview = L.statementBooks(st, picked.map((m) => m.orderName));
+  const feesOnly = !picked.length && !!preview && booksOn();
   box.innerHTML = `
     <div class="card">
       <h3>${t('كشف حساب: {file}', { file: esc(st.fileName) })}</h3>
@@ -383,9 +386,11 @@ function renderStatement() {
       </table>
     </div>
     <div class="card settlebar">
-      ${settleFields(st.fileName.replace(/\.(xlsx|csv)$/i, ''), statementBooks(st).received)}
+      ${settleFields(st.fileName.replace(/\.(xlsx|csv)$/i, ''), preview ? preview.received : 0)}
       <div class="actions">
-        <button class="primary" id="stConfirm" ${picked.length ? '' : 'disabled'}>${t('تأكيد تحصيل {n} أوردر — {amount}', { n: picked.length, amount: uiMoney(pickedTotal) })}</button>
+        ${feesOnly
+          ? `<button class="primary" id="stConfirm">${t('سجّل رسوم المرتجعات في الحسابات — {amount}', { amount: uiMoney(preview.returnFees) })}</button>`
+          : `<button class="primary" id="stConfirm" ${picked.length ? '' : 'disabled'}>${t('تأكيد تحصيل {n} أوردر — {amount}', { n: picked.length, amount: uiMoney(pickedTotal) })}</button>`}
         <button class="ghost" id="stCancel">${t('إلغاء')}</button>
       </div>
     </div>`;
@@ -401,52 +406,18 @@ function renderStatement() {
     busy(e.target, async () => {
       const v = readSettle(box);
       const items = st.matches.filter((m) => st.picked.has(m.line)).map((m) => ({ id: m.orderId, needsDelivered: !!m.needsDelivered }));
-      const res = await api('settleFromStatement', items, v.date, v.ref);
-      reportResult(res, t('اتحصّل {n} أوردر ✓', { n: res.done.length }));
-      if (v.wallet && res.done && res.done.length) {
-        const sb = statementBooks(st);
-        const lines = statementLines(st, res.done);
-        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: v.received, ...sb.fees, feeColumns: st.feeColumns, expectedCod: sb.expected, diffs: sb.diffs, lines });
+      // An all-returns statement: nothing to mark on Shopify, only its fees for the books (س6).
+      const res = items.length ? await api('settleFromStatement', items, v.date, v.ref) : { done: [] };
+      if (items.length) reportResult(res, t('اتحصّل {n} أوردر ✓', { n: res.done.length }));
+      const sb = v.wallet ? L.statementBooks(st, res.done) : null;
+      if (sb) {
+        const { expectedCod, diffs, lines, received, ...fees } = sb;
+        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: v.received, ...fees, expectedCod, diffs, lines });
       }
       state.statement = null;
       renderStatement();
       renderSettle();
     });
-}
-
-/**
- * What the picked statement lines mean for the books: the fees (from the statement's columns; return
- * fees from every line, returned orders included), the COD expected, and what should have arrived.
- */
-function statementBooks(st) {
-  const picked = st.matches.filter((m) => st.picked.has(m.line));
-  const sum = (rows, f) => Math.round(rows.reduce((s, m) => s + (Number(m[f]) || 0), 0) * 100) / 100;
-  const fees = { shippingFees: sum(picked, 'shippingFee'), codFees: sum(picked, 'codFee'), returnFees: sum(st.matches, 'returnFee') };
-  const collected = sum(picked, 'collected');
-  const received = st.feeColumns ? Math.round((collected - fees.shippingFees - fees.codFees - fees.returnFees) * 100) / 100 : collected;
-  return {
-    fees,
-    expected: sum(picked, 'expected'),
-    received: Math.max(0, received),
-    diffs: picked.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
-  };
-}
-
-/**
- * The statement's lines for the books fingerprint (س6): each settled order with what was collected
- * and its fees, plus every line that only charged a return fee. A corrected statement for the same
- * orders with other amounts gets another key; the exact same statement the same key.
- */
-function statementLines(st, doneNames) {
-  const done = new Set(doneNames || []);
-  const n = (v) => Number(v) || 0;
-  const out = st.matches.filter((m) => st.picked.has(m.line) && done.has(m.orderName))
-    .map((m) => ({ orderId: m.orderId, collected: n(m.collected), fees: n(m.shippingFee) + n(m.codFee) + n(m.returnFee) }));
-  for (const m of st.matches) {
-    if (st.picked.has(m.line) || !n(m.returnFee)) continue;
-    out.push({ orderId: m.orderId || `line:${m.orderName || m.line}`, collected: 0, fees: n(m.returnFee) });
-  }
-  return out;
 }
 
 // ---------------- Excel reports ----------------
