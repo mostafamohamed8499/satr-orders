@@ -86,6 +86,13 @@ async function startFakeSupabase() {
         where.push(`${ident(k)}::text like $${params.length}`);
         continue;
       }
+      const re = /^match\.([\s\S]*)$/.exec(v);
+      if (re) {
+        // PostgREST: match = the ~ operator (POSIX regex).
+        params.push(re[1]);
+        where.push(`${ident(k)}::text ~ $${params.length}`);
+        continue;
+      }
       const m = /^eq\.([\s\S]*)$/.exec(v);
       if (!m) throw new Error(`unsupported filter ${k}=${v}`);
       params.push(m[1]);

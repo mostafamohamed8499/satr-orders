@@ -416,9 +416,13 @@ class Books {
 
   /** Entries (posted, reversed or queued here) whose key is `base` or one of its revisions (#2…). */
   async keysWithBase(base) {
-    const rows = await this.acct.client.rest('GET', `journal_entries?select=id,status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=like.${encodeURIComponent(base)}*`);
     const mine = (k) => R.keyBase(k) === base;
-    return [...(rows || []).filter((e) => mine(e.idempotency_key)), ...this.acct.queuedEntries().filter((e) => e.idempotency_key && mine(e.idempotency_key))];
+    return [...(await this.keyFamilyRows(base)).filter((e) => mine(e.idempotency_key)), ...this.acct.queuedEntries().filter((e) => e.idempotency_key && mine(e.idempotency_key))];
+  }
+
+  /** Posted or reversed entries whose key is exactly `base` or `base#n`, filtered by the database. */
+  async keyFamilyRows(base) {
+    return (await this.acct.client.rest('GET', `journal_entries?select=id,status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=match.${encodeURIComponent(R.keyFamilyRegex(base))}`)) || [];
   }
 
   /** Debit − credit of an account key in entries still waiting in this device's queue, up to `day`. */

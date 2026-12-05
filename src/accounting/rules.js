@@ -34,6 +34,12 @@ const KEY = {
  * reversed (the database refuses a reversed key). keyBase strips the revision.
  */
 const keyBase = (key) => String(key).replace(/#\d+$/, '');
+/**
+ * A Postgres regex (PostgREST `match`) for `base` and its revisions `base#2`, `base#3`… and nothing
+ * else: anchored, with every regex metacharacter in `base` escaped, so a key that only starts with
+ * `base` (another day, `base#2x`) or a `_` / `%` / `.` in `base` never widens it.
+ */
+const keyFamilyRegex = (base) => `^${String(base).replace(/[\\^$.|?*+()[\]{}]/g, '\\$&')}(#[0-9]+)?$`;
 const revKey = (base, n) => (n > 1 ? `${base}#${n}` : base);
 /** Is there a live (not reversed) entry for this key in the order state? */
 const liveKey = (st, base) => !!(st.slots && st.slots.get(base) && st.slots.get(base).live);
@@ -856,7 +862,7 @@ function orderStates(entries) {
 }
 
 module.exports = {
-  WALLETS, KEY, keyBase, revKey, liveKey, nextKey, EXPENSE_CATEGORIES, cairoDay, balanced, orderFacts, depositTag, walletForGateways, emptyState,
+  WALLETS, KEY, keyBase, keyFamilyRegex, revKey, liveKey, nextKey, EXPENSE_CATEGORIES, cairoDay, balanced, orderFacts, depositTag, walletForGateways, emptyState,
   planOrder, refundDraft, planSettlement, courierPaymentDraft,
   expenseDraft, supplierPurchaseDraft, supplierPaymentDraft, transferDraft, cardPaymentDraft, partnerDraft, profitShareDraft,
   planMetaSpend, parseMetaSpend, parseMetaDay,

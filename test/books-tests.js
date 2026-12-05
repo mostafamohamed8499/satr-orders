@@ -447,6 +447,21 @@ module.exports = async function booksTests(test) {
       assert.deepStrictEqual((await keys()).filter((k) => k.startsWith(`stockcount:${day}`)).sort(), [`stockcount:${day}`, `stockcount:${day}#2`, `stockcount:${day}#3`, `stockcount:${day}#4`]);
     });
 
+    await test('books e2e: F11 — the key filter returns exactly base and base#n (decoys and LIKE/regex wildcards in the base do not widen it)', async () => {
+      const R5 = require('../src/accounting/rules');
+      const post = (key) => acct.enqueue(R5.expenseDraft({ day: '2026-11-10', category: Object.keys(R5.EXPENSE_CATEGORIES)[0], amount: 1, paidFrom: 'cash', note: key, key }), key);
+      const fam = ['kf:2026-12-05', 'kf:2026-12-05#2', 'kf:2026-12-05#13'];
+      const decoys = ['kf:2026-12-055', 'kf:2026-12-0X', 'kf:2026-12-06', 'kf:2026-12-05#', 'kf:2026-12-05#2x', 'kf:2026-12-05#2#3', 'xkf:2026-12-05'];
+      const wild = ['k_1%.a', 'k_1%.a#2'];
+      const wildDecoys = ['kX1%.a', 'k_1Z.a', 'k_1%Ya', 'k_1%.a#'];
+      for (const k of [...fam, ...decoys, ...wild, ...wildDecoys]) post(k);
+      await acct.flush();
+      const got = async (b) => (await books.keyFamilyRows(b)).map((e) => e.idempotency_key).sort();
+      assert.deepStrictEqual(await got('kf:2026-12-05'), [...fam].sort());
+      assert.deepStrictEqual(await got('k_1%.a'), [...wild].sort());
+      assert.deepStrictEqual(await got('kf:2026-12-0'), []);
+    });
+
     await test('books e2e: every report runs and the books still balance', async () => {
       for (const k of ['pl', 'income', 'bs', 'tb', 'cash', 'products', 'ads']) {
         const r = await books.report(k, '2026-10-01', '2026-11-30');
