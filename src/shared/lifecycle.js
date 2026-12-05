@@ -393,6 +393,12 @@
     return { headers, rows };
   }
 
+  /** COD the courier owes for the orders that were really settled (applyLifecycle returns their names). */
+  function settledCod(orders, doneNames) {
+    const done = new Set(doneNames || []);
+    return orders.filter((o) => done.has(o.name)).reduce((sum, o) => sum + O.codAmount(o), 0);
+  }
+
   /** Settled orders in a date range (by settlement date), for the Excel export. */
   function settlementsReport(orders, from, to) {
     const headers = ['الأوردر', 'العميل', 'الموبايل', 'تاريخ التسليم', 'تاريخ التحصيل', 'رقم التحويل', 'الإجمالي', 'العربون', 'المحصّل'];
@@ -408,7 +414,7 @@
     hasTag, stateOf, blockReason, planAction, daysSince,
     returnsLists, refuserIndex, warningFor, returnStats, govOf,
     settlementSummary, parseCsv, detectColumns, parseAmount, parseStatement, matchStatement,
-    returnsReport, settlementsReport,
+    returnsReport, settlementsReport, settledCod,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SatrLifecycle = api;

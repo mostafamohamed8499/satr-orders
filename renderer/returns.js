@@ -141,8 +141,7 @@ async function doSettle(ids, btn) {
     const res = await api('applyLifecycle', ids, 'settled', { date: v.date, ref: v.ref });
     reportResult(res);
     if (v.wallet && res.done && res.done.length) {
-      const done = orders.filter((o) => res.done.some((d) => d === o.id || d.id === o.id || d.name === o.name));
-      const expected = (done.length ? done : orders).reduce((s, o) => s + S.codAmount(o), 0);
+      const expected = L.settledCod(orders, res.done);
       await bkSettle({ ref: v.ref || `${v.date}:${orders.map((o) => o.name).join(',')}`.slice(0, 200), day: v.date, wallet: v.wallet, received: v.received, feeColumns: false, expectedCod: expected });
     }
   });

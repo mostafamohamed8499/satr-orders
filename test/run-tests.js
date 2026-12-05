@@ -574,6 +574,15 @@ const rawOrder = (over = {}) => ({
   const { writeWorkbook, readFirstSheet } = require('../src/main/xlsx');
   const base = (over = {}) => ({ id: 'gid://shopify/Order/' + (over.n || 1), name: '#' + (over.n || 1), tags: [], items: [{ title: 'خمار', quantity: 1, price: 400 }], total: 470, phone: '01001234567', createdAt: '2026-11-01T10:00:00Z', ...over });
 
+  await test('settling: the books expect only the COD of the orders that were really settled', () => {
+    // applyLifecycle returns the settled orders by name; a skipped order must not count.
+    const a = base({ n: 1, tags: ['deposit-200', 'shipped', 'delivered'] });
+    const b = base({ n: 2, tags: ['deposit-100', 'shipped', 'delivered'] });
+    assert.strictEqual(LC.settledCod([a, b], ['#1']), 270, 'only #1: 470 − 200');
+    assert.strictEqual(LC.settledCod([a, b], ['#1', '#2']), 640);
+    assert.strictEqual(LC.settledCod([a, b], []), 0, 'nothing settled: nothing expected');
+  });
+
   await test('states move only forward and in order; cancelled orders are blocked', () => {
     const unshipped = base({ tags: ['deposit-200'] });
     const shipped = base({ tags: ['deposit-200', 'shipped'] });
