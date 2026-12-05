@@ -394,7 +394,7 @@ class Books {
   async settle(p) {
     await this.needOpenBooks(needDay(p.day));
     const fp = settlementFingerprint(p);
-    let prior = { live: null, count: 0 };
+    let prior = new Map();
     if (fp) {
       try { prior = await this.settlementPrior(fp); } catch (e) {
         // No connection: queue it anyway (§4). If the same statement was already posted, the
@@ -403,11 +403,17 @@ class Books {
         prior = this.settlementPriorQueued(fp);
       }
     }
-    if (prior.live) return { entries: 0, sent: 0, duplicate: prior.live };
-    const entries = tr(() => R.planSettlement({ ...p, key: fp || `m${uuid()}`, rev: prior.count + 1 }));
+    // Each part (transfer, fees) on its own (N6): a part still live is not posted again; a part whose
+    // entry was reversed is posted again under its next revision (#2, #3…).
+    const planned = tr(() => R.planSettlement({ ...p, key: fp || `m${uuid()}` }));
+    const live = planned.map((e) => prior.get(R.keyBase(e.idempotencyKey))).filter((x) => x && x.live).map((x) => x.live);
+    const entries = planned
+      .filter((e) => { const x = prior.get(R.keyBase(e.idempotencyKey)); return !(x && x.live); })
+      .map((e) => { const x = prior.get(R.keyBase(e.idempotencyKey)); return { ...e, idempotencyKey: R.revKey(R.keyBase(e.idempotencyKey), ((x && x.count) || 0) + 1) }; });
+    if (live.length && !entries.length) return { entries: 0, sent: 0, duplicate: live[0] };
     for (const e of entries) this.acct.enqueue(e, e.description);
     const diffs = (p.diffs || []).filter((d) => Math.abs(Number(d.diff)) >= 0.01);
-    const reviewBase = entries[0] ? R.keyBase(entries[0].idempotencyKey).replace(/:(transfer|fees)$/, '') : `settlement:${fp || uuid()}`;
+    const reviewBase = planned[0] ? R.keyBase(planned[0].idempotencyKey).replace(/:(transfer|fees)$/, '') : `settlement:${fp || uuid()}`;
     this.addReviews(diffs.map((d) => ({ key: `${reviewBase}:diff:${d.orderId}`, reason: 'المحصّل مختلف عن التحصيل بتاع الأوردر', order: d.order, orderId: d.orderId, amount: String(d.diff) })));
     const r = entries.length ? await this.acct.flush() : null;
     const sent = r ? r.sent.length : 0;
@@ -438,22 +444,30 @@ class Books {
   /** settlementPrior from what is waiting in this device's queue only (no connection). */
   settlementPriorQueued(fp) {
     const prefix = `settlement:${fp}:`;
-    const q = this.acct.queuedEntries().find((e) => String(e.idempotency_key || '').startsWith(prefix));
-    return { live: q ? { day: q.entry_date || '', entryNo: null, entryId: null } : null, count: 0 };
+    return this.settlementParts(this.acct.queuedEntries().filter((e) => String(e.idempotency_key || '').startsWith(prefix)).map((e) => ({ ...e, entry_no: null })));
   }
 
-  /** Earlier settlements with this fingerprint (posted or still queued): a live one, and how many revisions. */
+  /**
+   * Earlier settlements with this fingerprint (posted, reversed or still queued), per part:
+   * Map(base key → { live: { day, entryNo, entryId } | null, count }).
+   */
   async settlementPrior(fp) {
     const prefix = `settlement:${fp}:`;
     const rows = await this.acct.client.rest('GET', `journal_entries?select=id,entry_no,entry_date,status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=like.${encodeURIComponent(prefix)}*`);
-    const all = [...(rows || []), ...this.acct.queuedEntries().filter((e) => String(e.idempotency_key || '').startsWith(prefix)).map((e) => ({ ...e, entry_no: null }))];
-    const counts = new Map();
-    for (const e of all) { const b = R.keyBase(e.idempotency_key); counts.set(b, (counts.get(b) || 0) + 1); }
-    const live = all.find((e) => e.status !== 'reversed');
-    return {
-      live: live ? { day: live.entry_date || '', entryNo: live.entry_no, entryId: String(live.id).startsWith('queued:') ? null : live.id } : null,
-      count: Math.max(0, ...counts.values()),
-    };
+    const queued = this.acct.queuedEntries().filter((e) => String(e.idempotency_key || '').startsWith(prefix)).map((e) => ({ ...e, entry_no: null }));
+    return this.settlementParts([...(rows || []), ...queued]);
+  }
+
+  settlementParts(all) {
+    const parts = new Map();
+    for (const e of all) {
+      const b = R.keyBase(e.idempotency_key);
+      const x = parts.get(b) || { live: null, count: 0 };
+      x.count++;
+      if (e.status !== 'reversed' && !x.live) x.live = { day: e.entry_date || '', entryNo: e.entry_no, entryId: String(e.id).startsWith('queued:') ? null : e.id };
+      parts.set(b, x);
+    }
+    return parts;
   }
 
   // ─── Money in and out (س8–س12, س16, س7 refund, exchange) ──────────────────
