@@ -495,6 +495,27 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
   });
 
+  await test('س1 F8: the deposit is dated satr.deposit_at (else the day seen), never after the delivery / return / cancel day', () => {
+    const plan = (over, c = {}) => R.planOrder(depositOrder(over), R.emptyState(), ctx(c)).entries.map((e) => e.entryDate);
+    assert.deepStrictEqual(plan({ depositAt: '2027-01-08' }), ['2027-01-08'], 'deposit_at');
+    assert.deepStrictEqual(plan({}), ['2027-01-10'], 'no deposit_at: today');
+    assert.deepStrictEqual(plan({ depositAt: '2027-01-20' }), ['2027-01-10'], 'deposit_at in the future: today');
+    // Seen after the delivery (Jan 31), today Feb 2: dated Jan 31, same month as the delivery.
+    const late = { tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-31T10:00:00Z' };
+    assert.deepStrictEqual(plan(late, { today: '2027-02-02' }), ['2027-01-31']);
+    assert.deepStrictEqual(plan({ ...late, depositAt: '2027-02-01' }, { today: '2027-02-02' }), ['2027-01-31'], 'never after the delivery');
+    assert.deepStrictEqual(plan({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-09T10:00:00Z' }), ['2027-01-09', '2027-01-09'], 'deposit and forfeit, both on the return day');
+    assert.deepStrictEqual(plan({ cancelledAt: '2027-01-09T10:00:00Z' }), ['2027-01-09', '2027-01-09']);
+    // That day in a closed month: «الشهر مقفول», no entry (and the delivery waits for it).
+    const p = R.planOrder(depositOrder(late), R.emptyState(), ctx({ today: '2027-02-02', closedThrough: '2027-01-31' }));
+    assert.deepStrictEqual([p.entries.length, p.reviews.map((r) => r.key)], [0, ['order:1001:closed:deposit', 'order:1001:delivery_waits']]);
+    // The whole order on one ledger: deposits never below zero at the month end.
+    const L = new MiniLedger();
+    L.sync(depositOrder(late), ctx({ today: '2027-02-02' }));
+    assert.ok(L.entries.every((e) => e.entry_date <= '2027-01-31'));
+    eq(L.credit('customer_deposits', '1001'), 0);
+  });
+
   await test('§4 F6: a discount added or changed after the delivery was posted → «الأوردر اتغيّر», no new entry', () => {
     const L = new MiniLedger();
     const dlv = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z', ...over });

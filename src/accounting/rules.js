@@ -181,6 +181,8 @@ function orderFacts(o, { costOf = () => null, defaultWallet = 'vodafone_cash' } 
     // Partly paid or (partly) refunded online: the money moved outside the rules below.
     partial: ['PARTIALLY_PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(o.financialStatus),
     paidDay: cairoDay(o.paidAt),
+    // satr.deposit_at: the day the deposit was marked or corrected in Satr (a date, Cairo).
+    depositDay: /^\d{4}-\d{2}-\d{2}$/.test(String(o.depositAt || '')) ? String(o.depositAt) : cairoDay(o.depositAt),
     gateways: o.gateways || [],
     cost: missingCost.length ? null : sum(costLines.map((c) => c.amount)),
     costLines,
@@ -302,6 +304,15 @@ function planOrder(o, ledger = emptyState(), ctx) {
     return { entries, reviews, facts: f };
   }
 
+  // س1 — the deposit's date: satr.deposit_at (else the day the tag is seen), never after the day the
+  // order was delivered, returned or cancelled, so both land in the same month and the order's
+  // deposits never go below zero on any day (F8).
+  const depositDate = () => {
+    let d = f.depositDay && f.depositDay <= today ? f.depositDay : today;
+    if (endDay && d > endDay) d = endDay;
+    return d;
+  };
+
   // س1 — deposit added, raised or corrected: tag − deposits recorded in the books, keyed by sequence.
   const diff = f.deposit.minus(st.credited);
   if (!f.paid && !live(KEY.paid) && !diff.isZero() && !(diff.lt(0) && st.moved.gt(0))) {
@@ -312,10 +323,10 @@ function planOrder(o, ledger = emptyState(), ctx) {
       reviews.push(review(rk('deposit_lowered_late'), 'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && live(KEY.openingDeposit)) {
       reviews.push(review(rk('deposit_below_opening'), 'العربون قلّ عن العربون الافتتاحي', { order: f.name, orderId: f.id }));
-    } else if (!(today < start) && !blockClosed(today, 'deposit')) {
+    } else if (!(depositDate() < start) && !blockClosed(depositDate(), 'deposit')) {
       const amount = diff.abs();
       push({
-        entryDate: today,
+        entryDate: depositDate(),
         description: diff.gt(0) ? `عربون ${f.name}` : `تصحيح عربون ${f.name}`,
         sourceType: 'order_deposit',
         sourceRef: f.id,

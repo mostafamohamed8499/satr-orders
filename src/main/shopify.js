@@ -5,6 +5,8 @@ const { t } = require('../shared/i18n');
 const { METAFIELD_TYPES } = require('../shared/lifecycle');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Today in Cairo, YYYY-MM-DD (satr.deposit_at). */
+const cairoToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 const ORDER_FIELDS = `
   id legacyResourceId name createdAt updatedAt cancelledAt
@@ -29,6 +31,7 @@ const ORDER_FIELDS = `
   transactions(first: 20) { kind status processedAt gateway }
   depositWallet: metafield(namespace: "satr", key: "deposit_wallet") { value }
   manualPosting: metafield(namespace: "satr", key: "manual_posting") { value }
+  depositAt: metafield(namespace: "satr", key: "deposit_at") { value }
 `;
 
 /** When the order was paid online: the last successful sale / capture. */
@@ -89,6 +92,8 @@ function normalizeOrder(n) {
     depositWallet: n.depositWallet?.value || '',
     // «اعكس وهسجّله بإيدي»: the books post nothing automatic for this order (ACCOUNTING_RULES §4).
     manualPosting: n.manualPosting?.value === 'true',
+    // The day the deposit was marked / corrected in Satr (ACCOUNTING_RULES §2): the deposit entry's date.
+    depositAt: n.depositAt?.value || '',
   };
 }
 
@@ -259,7 +264,8 @@ class ShopifyClient {
     if (!Number.isFinite(n) || n <= 0) throw new Error(t('مبلغ العربون غير صالح'));
     if (n > Number(o.total) + 0.001) throw new Error(t('العربون أكبر من إجمالي الأوردر ({total})', { total: o.total }));
     const tag = `deposit-${Number.isInteger(n) ? String(n) : n.toFixed(2)}`;
-    if (wallet) await this.setOrderMetafields(o.id, { deposit_wallet: wallet });
+    // The wallet and the day (for the books) go before the tag, so the sync that sees the tag knows both.
+    await this.setOrderMetafields(o.id, { ...(wallet ? { deposit_wallet: wallet } : {}), deposit_at: cairoToday() });
     await this.addTags(o.id, [tag]);
     const old = (o.tags || []).filter((x) => /^deposit-\d/i.test(String(x).trim()) && String(x).trim().toLowerCase() !== tag);
     if (old.length) await this.removeTags(o.id, old);
@@ -468,4 +474,4 @@ function uuidFrom(s) {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16], 16) & 3) | 8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-module.exports = { ShopifyClient, normalizeOrder, ORDER_FIELDS, uuidFrom };
+module.exports = { ShopifyClient, normalizeOrder, ORDER_FIELDS, uuidFrom, cairoToday };

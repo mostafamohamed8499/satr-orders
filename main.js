@@ -18,7 +18,7 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 const settings = require('./src/main/settings');
-const { ShopifyClient } = require('./src/main/shopify');
+const { ShopifyClient, cairoToday } = require('./src/main/shopify');
 const { OrderSync } = require('./src/main/sync');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
 const O = require('./src/shared/orders');
@@ -575,6 +575,11 @@ handle('orders:createMessageOrder', async (form) => {
   };
   const result = await client.createMessageOrder(input);
   sync.suppressNotify.add(result.orderId);
+  // The deposit's day for the books (satr.deposit_at). The order already exists: if this fails the
+  // books use the day they see the tag (usually today too), so it is not an error for the user.
+  if (deposit > 0) {
+    try { await client.setOrderMetafields(result.orderId, { deposit_at: cairoToday() }); } catch (e) { console.error('deposit_at:', e.message); }
+  }
   const o = await sync.refresh(result.orderId);
   return { ...result, order: o };
 });

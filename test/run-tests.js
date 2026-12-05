@@ -740,11 +740,13 @@ const rawOrder = (over = {}) => ({
   });
 
   console.log('\nShopify: lifecycle writes and restock');
-  await test('deposit: refuses more than the order total; a correction adds the new tag, then removes the old ones', async () => {
+  await test('deposit: refuses more than the order total; writes the wallet and the day (satr.deposit_at) first, then adds the new tag, then removes the old ones', async () => {
     const ops = [];
+    const { cairoToday } = require('../src/main/shopify');
     mockFetch((url, body) => {
       if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
       const q = body.query;
+      if (q.includes('metafieldsSet')) { ops.push(['meta', body.variables.m.map((m) => `${m.key}:${m.type}=${m.value}`)]); return [200, { data: { metafieldsSet: { metafields: [], userErrors: [] } } }]; }
       if (q.includes('tagsAdd')) { ops.push(['add', body.variables.tags]); return [200, { data: { tagsAdd: { node: { id: 'x' }, userErrors: [] } } }]; }
       if (q.includes('tagsRemove')) { ops.push(['remove', body.variables.tags]); return [200, { data: { tagsRemove: { node: { id: 'x' }, userErrors: [] } } }]; }
       return [500, {}];
@@ -755,10 +757,12 @@ const rawOrder = (over = {}) => ({
     await assert.rejects(() => c.setDeposit(o, '0'), /غير صالح/);
     assert.deepStrictEqual(ops, [], 'nothing written when refused');
     await c.setDeposit(o, '200');
-    assert.deepStrictEqual(ops, [['add', ['deposit-200']], ['remove', ['deposit-2000', 'deposit-300']]]);
+    const day = cairoToday();
+    assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
+    assert.deepStrictEqual(ops, [['meta', [`deposit_at:date=${day}`]], ['add', ['deposit-200']], ['remove', ['deposit-2000', 'deposit-300']]]);
     ops.length = 0;
-    await c.setDeposit({ ...o, tags: ['deposit-200'] }, '200');
-    assert.deepStrictEqual(ops, [['add', ['deposit-200']]], 'same amount: nothing to remove');
+    await c.setDeposit({ ...o, tags: ['deposit-200'] }, '200', 'bank');
+    assert.deepStrictEqual(ops, [['meta', ['deposit_wallet:single_line_text_field=bank', `deposit_at:date=${day}`]], ['add', ['deposit-200']]], 'same amount: nothing to remove');
   });
   await test('a lifecycle step writes metafields first and the tag last (no tag if metafields fail)', async () => {
     const ops = [];

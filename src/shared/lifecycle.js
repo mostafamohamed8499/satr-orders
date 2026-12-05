@@ -44,6 +44,7 @@
     restocked: 'boolean',
     deposit_wallet: 'single_line_text_field',
     manual_posting: 'boolean',
+    deposit_at: 'date',
   };
 
   const hasTag = (o, tag) => (o.tags || []).some((t) => String(t).trim().toLowerCase() === tag);

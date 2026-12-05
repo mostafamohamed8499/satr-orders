@@ -184,7 +184,9 @@ module.exports = async function booksTests(test) {
       const rv = books.listReviews();
       assert.ok(rv.some((x) => x.reason === 'الشهر مقفول' && x.order === '#1004'));
       const added = (await entries()).slice(n);
-      assert.deepStrictEqual(added.map((e) => [e.source_type, e.entry_date]), [['order_deposit', '2026-11-10']], 'the deposit is dated the day it is seen; the October delivery is not posted');
+      // F8: the deposit is never dated after the delivery (Oct 25, a closed month): it waits in review with the delivery.
+      assert.deepStrictEqual(added.map((e) => [e.source_type, e.entry_date]), [], 'neither the deposit nor the October delivery is posted');
+      assert.ok(rv.some((x) => x.key === 'order:1004:closed:deposit'));
       // Saved on disk: a new service sees them; dismissing hides one for good.
       books = mkBooks();
       const one = books.listReviews().find((x) => x.reason === 'الشهر مقفول');
