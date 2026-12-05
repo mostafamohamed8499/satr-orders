@@ -495,6 +495,20 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
   });
 
+  await test('§4 F6: a discount added or changed after the delivery was posted → «الأوردر اتغيّر», no new entry', () => {
+    const L = new MiniLedger();
+    const dlv = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z', ...over });
+    L.sync(dlv(), ctx());
+    let p = L.sync(dlv({ total: 1170 }), ctx());
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => [r.key, r.reason])], [[], [['order:1001:changed', 'الأوردر اتغيّر بعد ما اتسجّل']]]);
+    assert.strictEqual(L.sync(dlv(), ctx()).reviews.length, 0, 'back to the posted total: no review');
+    // Posted with a discount; the discount later removed.
+    const L2 = new MiniLedger();
+    L2.sync(dlv({ total: 1170 }), ctx());
+    assert.strictEqual(L2.sync(dlv({ total: 1170 }), ctx()).reviews.length, 0);
+    assert.deepStrictEqual(L2.sync(dlv(), ctx()).reviews.map((r) => r.key), ['order:1001:changed']);
+  });
+
   await test('س3 F4: the delivery never goes in the same pass as the deposit / payment it clears, nor while one is queued (no review)', () => {
     const delivered = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z' });
     let p = R.planOrder(delivered, R.emptyState(), ctx());

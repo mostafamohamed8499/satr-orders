@@ -217,7 +217,7 @@ function moneyTimes(price, qty) {
  *   (not confirmed by the database yet): the delivery waits for it (F4).
  * depositWallets: wallet → { net, last }: what live deposit entries (س1) put in each wallet for
  *   the order, and when it last received one — a lowered deposit is taken back from there (F3).
- * delivered: { sales, shipping } as posted at delivery, to notice later changes.
+ * delivered: { sales, shipping, discount } as posted at delivery, to notice later changes.
  */
 const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
 
@@ -360,7 +360,8 @@ function planOrder(o, ledger = emptyState(), ctx) {
     const day = f.deliveredDay || today;
     if (live(KEY.delivered)) {
       const p = st.delivered;
-      if (p && (!money(p.sales).equals(f.itemsValue) || !money(p.shipping).equals(f.shipping))) {
+      // Price, quantity, shipping or discount (a discount changes the total with the same items, F6).
+      if (p && (!money(p.sales).equals(f.itemsValue) || !money(p.shipping).equals(f.shipping) || !money(p.discount || 0).equals(f.discount))) {
         reviews.push(review(rk('changed'), 'الأوردر اتغيّر بعد ما اتسجّل', { order: f.name, orderId: f.id }));
       }
     } else if (day >= start) {
@@ -411,7 +412,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
         return { entries, reviews, facts: f };
       }
       push(draft);
-      st.delivered = { sales: f.itemsValue, shipping: f.shipping };
+      st.delivered = { sales: f.itemsValue, shipping: f.shipping, discount: f.discount };
     }
 
     // س13 — cost: with the delivery, or later once it's known.
@@ -806,7 +807,7 @@ function orderStates(entries) {
       const st = get(String(ref));
       if (e.idempotency_key) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); addSlot(st, e.idempotency_key, e.status); }
       if (e.source_type === 'order_deposit') st.depositCount++;
-      let sales = ZERO; let ship = ZERO;
+      let sales = ZERO; let ship = ZERO; let disc = ZERO;
       for (const l of e.lines) {
         if (String(l.order_ref) !== String(ref)) continue;
         if (l.account_key === 'customer_deposits') {
@@ -815,8 +816,9 @@ function orderStates(entries) {
         }
         if (l.account_key === 'sales_revenue') sales = sales.plus(l.credit).minus(l.debit);
         if (l.account_key === 'shipping_income') ship = ship.plus(l.credit).minus(l.debit);
+        if (l.account_key === 'sales_discounts') disc = disc.plus(l.debit).minus(l.credit);
       }
-      if (e.source_type === 'order_delivered' && e.status !== 'reversed') st.delivered = { sales, shipping: ship };
+      if (e.source_type === 'order_delivered' && e.status !== 'reversed') st.delivered = { sales, shipping: ship, discount: disc };
       if (String(e.id).startsWith('queued:') && (DEPOSIT_TYPES.has(e.source_type) || e.source_type === 'deposit_move')) st.pendingPrepay = true;
       if (e.source_type === 'order_deposit' && e.status !== 'reversed') {
         addDepositWallets(st, e.lines.filter((l) => String(l.order_ref) === String(ref)).map((l) => ({ key: l.account_key, debit: money(l.debit), credit: money(l.credit) })));
