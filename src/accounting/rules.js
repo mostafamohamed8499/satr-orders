@@ -24,7 +24,8 @@ const KEY = {
   openingDeposit: (id) => `order:${id}:opening_deposit`,
   settlementTransfer: (ref) => `settlement:${ref}:transfer`,
   settlementFees: (ref) => `settlement:${ref}:fees`,
-  meta: (day, amount) => `meta:${day}:${money(amount).toFixed(2)}`,
+  // rev > 1 after an entry with the plain key was reversed (the database refuses a reversed key).
+  meta: (day, amount, rev = 1) => `meta:${day}:${money(amount).toFixed(2)}${rev > 1 ? `#${rev}` : ''}`,
   stockCount: (day) => `stockcount:${day}`,
 };
 
@@ -521,7 +522,14 @@ function profitShareDraft({ day, year, profit, partners, key }) {
  * days: [{ day, amount }] (one per day, from parseMetaSpend). recorded: Map day → { id, amount }
  * (the live entry for that day). Returns { post: [draft], reverse: [{ id, day }], reviews }.
  */
-function planMetaSpend(days, { currency, booksStart, today, closedThrough = '', recorded = new Map() }) {
+/** The Meta key for this day and amount that no entry (live or reversed) has used yet. */
+function freeMetaKey(day, amount, usedKeys) {
+  let rev = 1;
+  while (usedKeys.has(KEY.meta(day, amount, rev))) rev++;
+  return KEY.meta(day, amount, rev);
+}
+
+function planMetaSpend(days, { currency, booksStart, today, closedThrough = '', recorded = new Map(), usedKeys = new Set() }) {
   const out = { post: [], reverse: [], reviews: [], rows: [] };
   if (currency && currency.toUpperCase() !== 'EGP') {
     out.reviews.push(review(`meta:currency:${currency}`, 'ملف الإعلانات مش بالجنيه المصري', { currency }));
@@ -547,7 +555,7 @@ function planMetaSpend(days, { currency, booksStart, today, closedThrough = '', 
         description: `إعلانات Meta ${d.day}`,
         sourceType: 'meta_ads',
         sourceRef: d.day,
-        idempotencyKey: KEY.meta(d.day, amount),
+        idempotencyKey: freeMetaKey(d.day, amount, usedKeys),
         lines: [dr('ads_meta', amount, { channel: 'meta' }), cr('card_payable', amount, { channel: 'meta' })],
       });
     }

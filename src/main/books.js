@@ -440,9 +440,12 @@ class Books {
     const parsed = R.parseMetaSpend(table, parseAmount);
     if (parsed.missing.length) throw new Error(t('مش لاقي عمود اليوم أو المبلغ المصروف في الملف'));
     const info = await this.needOpenBooks();
-    const live = await this.acct.client.selectAll('journal_entries', `org_id=eq.${this.org()}&source_type=eq.meta_ads&status=eq.posted`);
-    const recorded = new Map(live.map((e) => [e.source_ref, { id: e.id, amount: String(e.idempotency_key).split(':').pop() }]));
-    const plan = R.planMetaSpend(parsed.days, { currency: parsed.currency, booksStart: info.booksStart, today: this.today(), closedThrough: info.closedThrough, recorded });
+    // Every Meta entry, reversed ones too: their keys can't be used again (meta:<day>:<amount>[#n]).
+    const all = await this.acct.client.selectAll('journal_entries', `org_id=eq.${this.org()}&source_type=eq.meta_ads`);
+    const live = all.filter((e) => e.status === 'posted');
+    const recorded = new Map(live.map((e) => [e.source_ref, { id: e.id, amount: String(e.idempotency_key).split(':').pop().split('#')[0] }]));
+    const usedKeys = new Set(all.map((e) => e.idempotency_key));
+    const plan = R.planMetaSpend(parsed.days, { currency: parsed.currency, booksStart: info.booksStart, today: this.today(), closedThrough: info.closedThrough, recorded, usedKeys });
     for (const r of plan.reverse) this.acct.enqueueReverse(r.id, r.day, 'ملف إعلانات جديد', `عكس إعلانات ${r.day}`);
     for (const e of plan.post) this.acct.enqueue(e, e.description);
     this.addReviews(plan.reviews);

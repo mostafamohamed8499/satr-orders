@@ -198,6 +198,10 @@ begin
       $s$ select public.reverse_journal_entry(current_setting('t.e1')::uuid) $s$),
     (41, 'a reversal cannot be reversed', 'u1', '22023', 'itself a reversal',
       $s$ select public.reverse_journal_entry(current_setting('t.r1')::uuid) $s$),
+    (41.5, 'a key that belongs to a reversed entry is refused, not silently returned', 'u1', '23505', 'reversed entry', $s$
+      select public.post_journal_entry(current_setting('t.org1')::uuid,
+        jsonb_build_object('entry_date', current_setting('t.prev')::date + 14, 'idempotency_key', 'test-order-1001'),
+        '[{"account_key":"cash","debit":250},{"account_key":"sales_revenue","credit":250}]') $s$),
     (42, 'trial balance balances and the reversed sale nets to zero', 'u1', 'true', null, $s$
       select sum(total_debit) = sum(total_credit)
          and sum(balance) filter (where code = '1110') = 100

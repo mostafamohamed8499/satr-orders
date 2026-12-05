@@ -231,6 +231,19 @@ module.exports = async function booksTests(test) {
       await assert.rejects(() => books.importMeta([['x', 'y']], parseAmount), /عمود/);
     });
 
+    await test('books e2e: Meta day 100 → 120 → 100 really ends at 100 (revision key after a reversal)', async () => {
+      const day = (v) => [['Day', 'Amount spent (EGP)'], ['2026-11-03', v]];
+      const card = async () => money((await books.overview()).card);
+      const before = await card();
+      for (const v of ['100', '120', '100', '120', '100']) {
+        await books.importMeta(day(v), parseAmount);
+        eq((await card()).minus(before), v, `card = ${v}`);
+      }
+      const k = (await keys()).filter((x) => x.startsWith('meta:2026-11-03:'));
+      assert.deepStrictEqual(k.sort(), ['meta:2026-11-03:100.00', 'meta:2026-11-03:100.00#2', 'meta:2026-11-03:100.00#3', 'meta:2026-11-03:120.00', 'meta:2026-11-03:120.00#2']);
+      assert.deepStrictEqual(acct.status().failed, [], 'nothing refused');
+    });
+
     await test('books e2e: a recurring expense posts once a month, never into a closed month', async () => {
       await books.saveRecurring({ name: 'إيجار', category: 'rent', amount: '3000', paidFrom: 'bank', dayOfMonth: 1, startMonth: '2026-10' });
       assert.strictEqual(await books.postRecurringDue(), 1, 'November only: October is closed');
