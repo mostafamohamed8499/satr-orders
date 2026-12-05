@@ -297,6 +297,16 @@ function planOrder(o, ledger = emptyState(), ctx) {
         reviews.push(review(rk('overpaid'), 'المدفوع مقدم أكبر من إجمالي الأوردر', { order: f.name, orderId: f.id }));
         return { entries, reviews, facts: f };
       }
+      // The delivery clears what was prepaid, so it waits until the books hold all of it
+      // (a paid or deposit entry blocked by a closed month or a review); otherwise the
+      // missing part would land on Black Horse as money to collect.
+      const paidMissing = (f.paid || st.keys.has(KEY.paid(f.id))) && f.total.gt(st.credited);
+      const depositGap = f.deposit.minus(st.credited);
+      const depositMissing = !f.paid && !st.keys.has(KEY.paid(f.id)) && !depositGap.isZero() && !(depositGap.lt(0) && st.moved.gt(0));
+      if (paidMissing || depositMissing) {
+        reviews.push(review(rk('delivery_waits'), paidMissing ? 'التسليم مستني قيد الدفع يتسجّل الأول' : 'التسليم مستني قيد العربون يتسجّل الأول', { order: f.name, orderId: f.id }));
+        return { entries, reviews, facts: f };
+      }
       if (blockClosed(day, 'delivered')) return { entries, reviews, facts: f };
       const prepaid = st.prepaid;
       const cod = f.total.minus(prepaid);

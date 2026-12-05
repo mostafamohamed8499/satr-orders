@@ -340,6 +340,35 @@ module.exports = async function rulesTests(test) {
     assert.strictEqual(L.sync(o, ctx({ today: '2027-02-02' })).entries.length, 2);
   });
 
+  await test('س3: the delivery waits until the prepaid entries are recorded (paid entry blocked in a closed month)', () => {
+    const L = new MiniLedger();
+    const paid = (over) => depositOrder({ tags: [], financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-30T10:00:00Z', createdAt: '2027-01-30T09:00:00Z', ...over });
+    const o = paid({ tags: ['shipped', 'delivered'], deliveredAt: '2027-02-02T09:00:00Z' });
+    // January closed before the paid entry was posted: no entry at all, two reviews.
+    let p = L.sync(o, ctx({ closedThrough: '2027-01-31', today: '2027-02-03' }));
+    assert.deepStrictEqual(p.entries.map((e) => e.sourceType), [], 'no delivery while the payment is missing');
+    assert.ok(p.reviews.some((r) => r.reason === 'الشهر مقفول'));
+    assert.ok(p.reviews.some((r) => r.reason === 'التسليم مستني قيد الدفع يتسجّل الأول'));
+    eq(L.bal('courier_receivable'), 0, 'Black Horse never shows owing a paid order');
+    // January reopened: the payment posts, then the delivery, nothing to collect.
+    p = L.sync(o, ctx({ today: '2027-02-03' }));
+    assert.deepStrictEqual(p.entries.map((e) => e.sourceType), ['order_paid', 'order_delivered', 'order_cogs']);
+    eq(L.bal('courier_receivable'), 0); eq(L.bal('customer_deposits', '1001'), 0); eq(L.bal('bank'), 1270);
+
+    // A deposit that can't be posted (lowered below its opening deposit) holds the delivery too.
+    const D = new MiniLedger();
+    D.post(R.openingDepositDraft({ id: '1001', name: '#1001', amount: '400', booksStart: '2027-01-01' }));
+    const old = depositOrder({ createdAt: '2026-12-20T10:00:00Z', tags: ['deposit-300', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
+    p = D.sync(old, ctx());
+    assert.deepStrictEqual(p.entries.map((e) => e.sourceType), []);
+    assert.ok(p.reviews.some((r) => r.reason === 'العربون قلّ عن العربون الافتتاحي'));
+    assert.ok(p.reviews.some((r) => r.reason === 'التسليم مستني قيد العربون يتسجّل الأول'));
+    // Tag fixed back to 400: the delivery posts with the 400 from the books.
+    p = D.sync({ ...old, tags: ['deposit-400', 'shipped', 'delivered'] }, ctx());
+    assert.deepStrictEqual(p.entries.map((e) => e.sourceType), ['order_delivered', 'order_cogs']);
+    eq(D.bal('courier_receivable'), 870);
+  });
+
   await test('balancing: every planned entry balances; rounding ≤ 0.01 goes to rounding_diff (س15)', () => {
     const o = depositOrder({ total: 1269.995, tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
     const p = R.planOrder(o, R.emptyState(), ctx());

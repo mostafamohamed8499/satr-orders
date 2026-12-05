@@ -779,6 +779,8 @@
     'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض': 'The deposit went down after the order was recorded as delivered or refused',
     'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّليه بإيدك': 'The order was partly paid online or partly refunded: enter it by hand',
     'العربون قلّ عن العربون الافتتاحي': 'The deposit went below the opening deposit',
+    'التسليم مستني قيد الدفع يتسجّل الأول': 'The delivery waits for the payment entry to be recorded first',
+    'التسليم مستني قيد العربون يتسجّل الأول': 'The delivery waits for the deposit entry to be recorded first',
     'حدّدي تاريخ بداية الدفاتر الأول': 'Set the books start date first',
     'تذكير: الأرصدة الافتتاحية لسه ما اتسجّلتش، ولحد ما تتسجّل مفيش أي قيد بيتسجّل.': 'Reminder: the opening balances aren’t entered yet, and until they are, nothing gets posted.',
     'يوم {d}: اختاري تاريخ البداية، هاتي عرابين الأوردرات المفتوحة، واكتبي الأرصدة الحقيقية للخزينة وفودافون كاش والبنك والكريدت كارد، وتحصيل بلاك هورس، والمخزون (اللي في المخزن + القطع اللي مع بلاك هورس).': 'On {d}: choose the start date, pull the open orders’ deposits, and enter the real balances of the cash box, Vodafone Cash, the bank and the credit card, Black Horse’s COD and the inventory (warehouse stock + pieces with Black Horse).',
