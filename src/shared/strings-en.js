@@ -690,6 +690,7 @@
     'الكشف ده اتسجّل قبل كده': 'Statement already recorded',
     'افتح القيد': 'Open the entry',
     'اتلغى بعد ما اتسلّم': 'Cancelled after delivery',
+    'مصروف متكرر ميعاده في شهر مقفول': 'A recurring expense is due in a closed month',
     'العربون زاد بعد ما الأوردر اترفض أو اتلغى أو العربون رجع للعميلة': 'The deposit went up after the order was refused or cancelled, or after the deposit was refunded',
     'العربون على الأوردر أقل من العربون اللي اتنقل له من الأوردر القديم: صحّح التاج للعربون الكلي': 'The deposit tag is below the deposit moved in from the old order: correct the tag to the full deposit',
     'التحصيل اتسجّل على Shopify. الحسابات مش متاحة دلوقتي، فالقيد اتحفظ على الجهاز وهيتبعت لوحده لما الاتصال يرجع.': 'The settlement is saved on Shopify. The books are not reachable right now, so the entry is kept on this device and will be sent when the connection is back.',

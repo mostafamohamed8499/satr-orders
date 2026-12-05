@@ -255,6 +255,20 @@ module.exports = async function booksTests(test) {
       await books.postRecurringDue();
       const rent = (await entries()).filter((e) => /^recurring:/.test(e.idempotency_key || ''));
       assert.deepStrictEqual(rent.map((e) => e.entry_date), ['2026-11-01']);
+      // F12: October (closed) is not posted, but it is in «محتاج مراجعة», once.
+      const rid = rent[0].idempotency_key.split(':')[1];
+      const late = () => books.listReviews().filter((x) => x.key === `recurring:${rid}:2026-10`);
+      assert.deepStrictEqual(late().map((x) => [x.reason, x.day]), [['مصروف متكرر ميعاده في شهر مقفول', '2026-10-01']]);
+      // October opened again: posted, and the review is gone.
+      await books.reopenMonth('2026-10', 'rent');
+      assert.strictEqual(await books.postRecurringDue(), 1);
+      assert.deepStrictEqual(late(), []);
+      assert.deepStrictEqual((await entries()).filter((e) => /^recurring:/.test(e.idempotency_key || '')).map((e) => e.entry_date).sort(), ['2026-10-01', '2026-11-01']);
+      // A month reversed by hand is not posted again (and not re-queued every hour).
+      const oct = (await entries()).find((e) => e.idempotency_key === `recurring:${rid}:2026-10`);
+      await books.reverse(oct.id, 'paid twice');
+      assert.strictEqual(await books.postRecurringDue(), 0);
+      await books.closeMonth('2026-10');
       await assert.rejects(() => books.saveRecurring({ name: 'x', category: 'nope', amount: '1', paidFrom: 'cash' }), /نوع المصروف/);
     });
 

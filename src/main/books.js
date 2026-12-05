@@ -330,25 +330,42 @@ class Books {
     return this.running;
   }
 
-  /** Recurring expenses that are due (س8): one entry per expense per month, posted once. */
+  /**
+   * Recurring expenses that are due (س8): one entry per expense per month, posted once. One due in a
+   * closed month is not posted: it goes to «محتاج مراجعة» (recurring:<id>:<month>) and is posted —
+   * and the review cleared — once the month is open again (F12). A month already posted, or
+   * reversed by hand, is left alone.
+   */
   async postRecurringDue() {
     if (await this.autoBlocker()) return 0;
     const info = await this.info();
-    const rows = await this.acct.client.selectAll('recurring_expenses', `org_id=eq.${this.org()}&is_active=eq.true`);
+    const [rows, done] = await Promise.all([
+      this.acct.client.selectAll('recurring_expenses', `org_id=eq.${this.org()}&is_active=eq.true`),
+      this.acct.client.selectAll('journal_entries', `org_id=eq.${this.org()}&source_type=eq.recurring_expense`),
+    ]);
+    const used = new Set([...done, ...this.acct.queuedEntries()].map((e) => e.idempotency_key).filter(Boolean));
     const today = this.today();
     let n = 0;
+    let changed = false;
     for (const r of rows) {
       let m = String(r.start_month).slice(0, 7);
       while (m <= today.slice(0, 7)) {
         const day = `${m}-${String(r.day_of_month).padStart(2, '0')}`;
-        if (day <= today && day >= info.booksStart && !(info.closedThrough && day <= info.closedThrough)) {
-          this.acct.enqueue(R.expenseDraft({ day, category: r.category, amount: r.amount, paidFrom: r.paid_from, note: r.name, key: `recurring:${r.id}:${m}`, sourceType: 'recurring_expense' }), r.name);
-          n++;
-        }
+        const key = `recurring:${r.id}:${m}`;
+        if (day <= today && day >= info.booksStart && !used.has(key)) {
+          if (info.closedThrough && day <= info.closedThrough) {
+            if (!this.reviews.has(key)) { this.addReviews([{ key, reason: 'مصروف متكرر ميعاده في شهر مقفول', name: r.name, day, amount: String(r.amount) }], false); changed = true; }
+          } else {
+            this.acct.enqueue(R.expenseDraft({ day, category: r.category, amount: r.amount, paidFrom: r.paid_from, note: r.name, key, sourceType: 'recurring_expense' }), r.name);
+            if (this.reviews.delete(key)) changed = true;
+            n++;
+          }
+        } else if (used.has(key) && this.reviews.delete(key)) changed = true;
         const [y, mo] = m.split('-').map(Number);
         m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
       }
     }
+    if (changed) this.save();
     if (n) await this.acct.flush();
     return n;
   }
