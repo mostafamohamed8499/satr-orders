@@ -698,6 +698,9 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(lineSet(R.stockCountDraft({ day: '2027-03-31', counted: 900, bookBalance: 1000 })), ['Cr inventory 100', 'Dr inventory_adjustment 100']);
     assert.deepStrictEqual(lineSet(R.stockCountDraft({ day: '2027-03-31', counted: 1050, bookBalance: 1000 })), ['Cr inventory_adjustment 50', 'Dr inventory 50']);
     assert.strictEqual(R.stockCountDraft({ day: '2027-03-31', counted: 1000, bookBalance: 1000 }), null);
+    // F11: a recount the same day gets the next number, never the first count's key.
+    assert.deepStrictEqual([1, 2, 3].map((n) => R.stockCountDraft({ day: '2027-03-31', counted: 800, bookBalance: 900, n }).idempotencyKey),
+      ['stockcount:2027-03-31', 'stockcount:2027-03-31#2', 'stockcount:2027-03-31#3']);
   });
 
   await test('س14: opening lines — assets debit, liabilities credit, negatives flip sides', () => {

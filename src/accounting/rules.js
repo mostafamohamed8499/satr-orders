@@ -802,7 +802,8 @@ function openingCandidates(orders, booksStart, costOf = () => null) {
   return { deposits, inTransit: inTransit.toString(), missingCost };
 }
 
-function stockCountDraft({ day, counted, bookBalance }) {
+/** س16. n: this count's number that day (1 = the first; a recount the same day is #2, #3…). */
+function stockCountDraft({ day, counted, bookBalance, n = 1 }) {
   const diff = num(counted).minus(num(bookBalance));
   if (diff.isZero()) return null;
   return {
@@ -810,7 +811,7 @@ function stockCountDraft({ day, counted, bookBalance }) {
     description: `جرد ${day}`,
     sourceType: 'stock_count',
     sourceRef: day,
-    idempotencyKey: KEY.stockCount(day),
+    idempotencyKey: revKey(KEY.stockCount(day), n),
     lines: diff.isNegative()
       ? [dr('inventory_adjustment', diff.abs()), cr('inventory', diff.abs())]
       : [dr('inventory', diff), cr('inventory_adjustment', diff)],

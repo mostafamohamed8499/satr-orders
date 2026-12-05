@@ -397,6 +397,23 @@ class Books {
     return { entries: entries.length, sent, queued: entries.length > 0 && !!(r && r.stoppedBy) };
   }
 
+  /** Entries (posted, reversed or queued here) whose key is `base` or one of its revisions (#2…). */
+  async keysWithBase(base) {
+    const rows = await this.acct.client.rest('GET', `journal_entries?select=id,status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=like.${encodeURIComponent(base)}*`);
+    const mine = (k) => R.keyBase(k) === base;
+    return [...(rows || []).filter((e) => mine(e.idempotency_key)), ...this.acct.queuedEntries().filter((e) => e.idempotency_key && mine(e.idempotency_key))];
+  }
+
+  /** Debit − credit of an account key in entries still waiting in this device's queue, up to `day`. */
+  queuedBalance(key, day) {
+    let b = ZERO;
+    for (const e of this.acct.queuedEntries()) {
+      if (e.entry_date && e.entry_date > day) continue;
+      for (const l of e.lines) if (l.account_key === key) b = b.plus(l.debit).minus(l.credit);
+    }
+    return b;
+  }
+
   /** settlementPrior from what is waiting in this device's queue only (no connection). */
   settlementPriorQueued(fp) {
     const prefix = `settlement:${fp}:`;
@@ -455,8 +472,10 @@ class Books {
         break;
       }
       case 'stockCount': {
-        const bal = await this.balances(day);
-        draft = R.stockCountDraft({ day, counted: money(p.counted || 0).toString(), bookBalance: (bal.byKey.inventory || ZERO).toString() });
+        // Against the books after any earlier count that day, queued ones included; numbered (F11).
+        const [bal, used] = await Promise.all([this.balances(day), this.keysWithBase(R.KEY.stockCount(day))]);
+        const book = (bal.byKey.inventory || ZERO).plus(this.queuedBalance('inventory', day));
+        draft = R.stockCountDraft({ day, counted: money(p.counted || 0).toString(), bookBalance: book.toString(), n: used.length + 1 });
         if (!draft) return { same: true };
         break;
       }

@@ -413,6 +413,26 @@ module.exports = async function booksTests(test) {
       assert.deepStrictEqual((await keys()).filter((k) => k.startsWith('order:1041:')).sort(), ['order:1041:cogs', 'order:1041:delivered', 'order:1041:deposit:1']);
     });
 
+    await test('books e2e: F11 — a recount the same day posts only the new difference (#2); queued counts count too', async () => {
+      const day = '2026-11-09';
+      const inv = async () => ((await books.balances(day)).byKey.inventory || money(0)).plus(books.queuedBalance('inventory', day));
+      const start = await inv();
+      await books.action('stockCount', { day, counted: start.minus(100).toString() });
+      await books.action('stockCount', { day, counted: start.minus(200).toString() });
+      eq(await inv(), start.minus(200), 'the books follow the last count');
+      const ks = (await keys()).filter((k) => k.startsWith(`stockcount:${day}`)).sort();
+      assert.deepStrictEqual(ks, [`stockcount:${day}`, `stockcount:${day}#2`]);
+      assert.deepStrictEqual(await books.action('stockCount', { day, counted: start.minus(200).toString() }), { same: true });
+      // A count still in this device's queue (#3) is part of the books for the next one (#4).
+      const q = require('../src/accounting/rules').stockCountDraft({ day, counted: start.minus(250).toString(), bookBalance: start.minus(200).toString(), n: 3 });
+      acct.enqueue(q, 'queued count');
+      eq(await inv(), start.minus(250));
+      await books.action('stockCount', { day, counted: start.minus(300).toString() });
+      await acct.flush();
+      eq(await inv(), start.minus(300));
+      assert.deepStrictEqual((await keys()).filter((k) => k.startsWith(`stockcount:${day}`)).sort(), [`stockcount:${day}`, `stockcount:${day}#2`, `stockcount:${day}#3`, `stockcount:${day}#4`]);
+    });
+
     await test('books e2e: every report runs and the books still balance', async () => {
       for (const k of ['pl', 'income', 'bs', 'tb', 'cash', 'products', 'ads']) {
         const r = await books.report(k, '2026-10-01', '2026-11-30');
