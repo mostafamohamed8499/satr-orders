@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const R = require('../accounting/rules');
+const { isTransient } = require('./acctQueue');
 const T = require('../accounting/tables');
 const { money, ZERO } = require('../accounting/money');
 const I = require('../shared/i18n');
@@ -73,6 +74,7 @@ class Books {
     try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(this.lineFile, 'utf8')))) this.lineCosts.set(k, v); } catch { /* none yet */ }
     this.now = now || (() => Date.now());
     this.file = path.join(userData, 'accounting-reviews.json');
+    this.infoFile = path.join(userData, 'accounting-info.json');
     this.reviews = new Map();
     this.dismissed = new Set();
     this.infoCache = null;
@@ -143,15 +145,27 @@ class Books {
   today() { return R.cairoDay(new Date(this.now())); }
 
   /** Books start, closed months, whether the opening balances are in. Cached a minute. */
+  /**
+   * Books start, closed months and opening balances. With no connection (offline, project paused)
+   * the last values read are used (kept on disk too), so manual postings still go to the offline
+   * queue (§4); the database checks the dates again when the queue is sent.
+   */
   async info(force = false) {
     if (!force && this.infoCache && this.now() - this.infoCache.at < 60000) return this.infoCache.v;
     const c = this.acct.client;
     const org = this.org();
-    const [orgs, periods, opening] = await Promise.all([
-      c.rest('GET', `organizations?select=id,books_start_date,timezone&id=eq.${org}`),
-      c.rest('GET', `fiscal_periods?select=start_date,end_date,status&org_id=eq.${org}&order=start_date`),
-      c.rest('GET', `journal_entries?select=id,entry_date&org_id=eq.${org}&source_type=eq.opening_balance&status=eq.posted`),
-    ]);
+    let orgs; let periods; let opening;
+    try {
+      [orgs, periods, opening] = await Promise.all([
+        c.rest('GET', `organizations?select=id,books_start_date,timezone&id=eq.${org}`),
+        c.rest('GET', `fiscal_periods?select=start_date,end_date,status&org_id=eq.${org}&order=start_date`),
+        c.rest('GET', `journal_entries?select=id,entry_date&org_id=eq.${org}&source_type=eq.opening_balance&status=eq.posted`),
+      ]);
+    } catch (e) {
+      const known = isTransient(e) && this.lastKnownInfo(org);
+      if (known) return { ...known, stale: true };
+      throw e;
+    }
     const closed = periods.filter((p) => p.status === 'closed');
     const v = {
       booksStart: (orgs[0] && orgs[0].books_start_date) || '',
@@ -161,7 +175,17 @@ class Books {
       openingId: opening[0] ? opening[0].id : null,
     };
     this.infoCache = { at: this.now(), v };
+    try { fs.writeFileSync(this.infoFile, JSON.stringify({ org, v })); } catch { /* the memory copy still works */ }
     return v;
+  }
+
+  /** The last info() read for this shop: memory first, else the copy on disk. */
+  lastKnownInfo(org) {
+    if (this.infoCache) return this.infoCache.v;
+    try {
+      const d = JSON.parse(fs.readFileSync(this.infoFile, 'utf8'));
+      return d && d.org === org && d.v ? d.v : null;
+    } catch { return null; }
   }
 
   async costs(force = false) {
@@ -342,7 +366,15 @@ class Books {
   async settle(p) {
     await this.needOpenBooks(needDay(p.day));
     const fp = settlementFingerprint(p);
-    const prior = fp ? await this.settlementPrior(fp) : { live: null, count: 0 };
+    let prior = { live: null, count: 0 };
+    if (fp) {
+      try { prior = await this.settlementPrior(fp); } catch (e) {
+        // No connection: queue it anyway (§4). If the same statement was already posted, the
+        // database answers with that entry (same key), so it is never counted twice.
+        if (!isTransient(e)) throw e;
+        prior = this.settlementPriorQueued(fp);
+      }
+    }
     if (prior.live) return { entries: 0, sent: 0, duplicate: prior.live };
     const entries = tr(() => R.planSettlement({ ...p, key: fp || `m${uuid()}`, rev: prior.count + 1 }));
     for (const e of entries) this.acct.enqueue(e, e.description);
@@ -350,7 +382,15 @@ class Books {
     const reviewBase = entries[0] ? R.keyBase(entries[0].idempotencyKey).replace(/:(transfer|fees)$/, '') : `settlement:${fp || uuid()}`;
     this.addReviews(diffs.map((d) => ({ key: `${reviewBase}:diff:${d.orderId}`, reason: 'المحصّل مختلف عن التحصيل بتاع الأوردر', order: d.order, orderId: d.orderId, amount: String(d.diff) })));
     const r = entries.length ? await this.acct.flush() : null;
-    return { entries: entries.length, sent: r ? r.sent.length : 0 };
+    const sent = r ? r.sent.length : 0;
+    return { entries: entries.length, sent, queued: entries.length > 0 && !!(r && r.stoppedBy) };
+  }
+
+  /** settlementPrior from what is waiting in this device's queue only (no connection). */
+  settlementPriorQueued(fp) {
+    const prefix = `settlement:${fp}:`;
+    const q = this.acct.queuedEntries().find((e) => String(e.idempotency_key || '').startsWith(prefix));
+    return { live: q ? { day: q.entry_date || '', entryNo: null, entryId: null } : null, count: 0 };
   }
 
   /** Earlier settlements with this fingerprint (posted or still queued): a live one, and how many revisions. */

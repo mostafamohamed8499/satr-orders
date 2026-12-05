@@ -60,7 +60,8 @@ async function bkSettle(p) {
   try {
     const r = await bk('settle', p);
     if (r.duplicate) return bkDuplicateSettlement(r.duplicate);
-    if (r.entries) toast(t('اتسجّل في الحسابات ✓'), 'ok');
+    if (r.queued) toast(t('التحصيل اتسجّل على Shopify. الحسابات مش متاحة دلوقتي، فالقيد اتحفظ على الجهاز وهيتبعت لوحده لما الاتصال يرجع.'), 'ok');
+    else if (r.entries) toast(t('اتسجّل في الحسابات ✓'), 'ok');
   } catch (e) {
     toast(t('التحصيل اتسجّل على Shopify، بس الحسابات: {error}', { error: e.message }), 'err');
   }

@@ -364,6 +364,30 @@ module.exports = async function booksTests(test) {
       assert.strictEqual((await setl()).filter((e) => /BH-1/.test(e.description)).length, 2);
     });
 
+    await test('books e2e: a settlement while Supabase is paused or offline waits in the queue (§4) and is sent when it is back', async () => {
+      // A fresh service (app restarted) knows the books only from disk.
+      const b6 = new Books({ accounting: acct, getOrders: () => [], userData: dir, now: clock, getShopify: () => shop });
+      const st6 = { ref: 'BH-OFF', day: '2026-11-09', wallet: 'bank', received: '300', shippingFees: '20', codFees: '0', feeColumns: true, lines: [{ orderId: '3001', collected: 320, fees: 20 }] };
+      const before = acct.queue.items.length;
+      for (const down of ['paused', 'offline']) {
+        fake.net.down = down;
+        try {
+          const r = await b6.settle(down === 'paused' ? st6 : { ...st6, ref: 'BH-OFF2', lines: [{ orderId: '3002', collected: 100, fees: 0 }], received: '100', shippingFees: '0' });
+          assert.deepStrictEqual([r.entries, r.sent, r.queued], [down === 'paused' ? 2 : 1, 0, true], down);
+        } finally { fake.net.down = null; }
+      }
+      assert.strictEqual(acct.queue.items.length, before + 3);
+      // Same statement again while still offline: the queued one is found, nothing more queued.
+      fake.net.down = 'offline';
+      try { assert.ok((await b6.settle(st6)).duplicate); } finally { fake.net.down = null; }
+      assert.strictEqual(acct.queue.items.length, before + 3);
+      await acct.flush();
+      assert.strictEqual(acct.queue.items.length, before);
+      const off = (await entries()).filter((e) => /BH-OFF/.test(e.description));
+      assert.strictEqual(off.length, 3);
+      assert.ok((await b6.settle(st6)).duplicate, 'and once sent, the same statement is named again');
+    });
+
     await test('books e2e: every report runs and the books still balance', async () => {
       for (const k of ['pl', 'income', 'bs', 'tb', 'cash', 'products', 'ads']) {
         const r = await books.report(k, '2026-10-01', '2026-11-30');
