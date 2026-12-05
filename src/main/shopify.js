@@ -242,7 +242,35 @@ class ShopifyClient {
     return o;
   }
 
-  /** Only ever adds tags — never removes. */
+  /**
+   * Set an order's deposit (o = the order as synced). Refuses an amount above the order total.
+   * Adds the new deposit-X tag first, then removes the other deposit tags: the one accepted
+   * exception to "tags are only added", so a typo (2000 instead of 200) can be corrected.
+   * If the removal fails the largest tag still wins, so nothing is lost; the error is shown.
+   */
+  async setDeposit(o, amount, wallet = '') {
+    const n = Number(String(amount ?? '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,\s]/g, ''));
+    if (!Number.isFinite(n) || n <= 0) throw new Error(t('مبلغ العربون غير صالح'));
+    if (n > Number(o.total) + 0.001) throw new Error(t('العربون أكبر من إجمالي الأوردر ({total})', { total: o.total }));
+    const tag = `deposit-${Number.isInteger(n) ? String(n) : n.toFixed(2)}`;
+    if (wallet) await this.setOrderMetafields(o.id, { deposit_wallet: wallet });
+    await this.addTags(o.id, [tag]);
+    const old = (o.tags || []).filter((x) => /^deposit-\d/i.test(String(x).trim()) && String(x).trim().toLowerCase() !== tag);
+    if (old.length) await this.removeTags(o.id, old);
+    return tag;
+  }
+
+  /** Used only for deposit corrections (setDeposit). */
+  async removeTags(id, tags) {
+    const d = await this.graphql(
+      `mutation($id: ID!, $tags: [String!]!) { tagsRemove(id: $id, tags: $tags) { node { id } userErrors { field message } } }`,
+      { id, tags }
+    );
+    ShopifyClient.userErrors(d.tagsRemove, t('شيل تاج العربون القديم'));
+    return d.tagsRemove.node;
+  }
+
+  /** Adds tags (removing is only for deposit corrections, see setDeposit). */
   async addTags(id, tags) {
     const d = await this.graphql(
       `mutation($id: ID!, $tags: [String!]!) { tagsAdd(id: $id, tags: $tags) { node { id } userErrors { field message } } }`,

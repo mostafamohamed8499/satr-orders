@@ -241,16 +241,10 @@ handle('areas:list', () => AREAS);
 // Every change goes to Shopify first; the UI gets the order only after Shopify confirms (re-read).
 handle('orders:markDeposit', async (id, amount, wallet) => {
   requireId(id);
-  const n = Number(O.toLatinDigits(amount));
-  if (!Number.isFinite(n) || n <= 0) throw new Error(t('مبلغ العربون غير صالح'));
-  const clean = Number.isInteger(n) ? String(n) : n.toFixed(2);
-  // Which wallet the deposit arrived in (for the books): written before the tag, so the sync
-  // that sees the tag already knows the wallet.
-  if (wallet) {
-    if (!['cash', 'vodafone_cash', 'bank'].includes(wallet)) throw new Error(t('اختاري المحفظة'));
-    await client.setOrderMetafields(id, { deposit_wallet: wallet });
-  }
-  await client.addTags(id, [`deposit-${clean}`]);
+  if (wallet && !['cash', 'vodafone_cash', 'bank'].includes(wallet)) throw new Error(t('اختاري المحفظة'));
+  // Which wallet the deposit arrived in (for the books) is written before the tag, so the sync
+  // that sees the tag already knows the wallet. A lower amount corrects a typo (old tag removed).
+  await client.setDeposit(await client.order(id), amount, wallet);
   return sync.refresh(id);
 });
 handle('orders:markShipped', async (id) => {

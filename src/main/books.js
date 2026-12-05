@@ -227,6 +227,8 @@ class Books {
         entries.get(r.entry_id).lines.push({ account_key: r.account_key, debit: r.debit, credit: r.credit, order_ref: r.order_ref });
       }
     }
+    // A reversal still waiting in the queue already takes its entry out of the order's state.
+    for (const i of this.acct.queue.items) if (i.op === 'reverse' && entries.has(i.args.p_entry_id)) entries.get(i.args.p_entry_id).status = 'reversed';
     const known = new Set([...entries.values()].map((e) => e.idempotency_key).filter(Boolean));
     const queued = this.acct.queuedEntries().filter((e) => !known.has(e.idempotency_key));
     return [...entries.values(), ...queued];

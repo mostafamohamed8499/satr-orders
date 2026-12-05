@@ -121,7 +121,7 @@ module.exports = async function booksTests(test) {
       now = Date.parse('2026-10-10T12:00:00Z');
       const r = await books.postOrders();
       assert.strictEqual(r.queued, 2);
-      assert.deepStrictEqual((await keys()).sort(), ['order:1001:deposit:400', 'order:1003:deposit:200', 'order:990:opening_deposit']);
+      assert.deepStrictEqual((await keys()).sort(), ['order:1001:deposit:1', 'order:1003:deposit:1', 'order:990:opening_deposit']);
       const before = (await entries()).length;
       assert.strictEqual((await books.postOrders()).queued, 0);
       assert.strictEqual((await entries()).length, before);
@@ -238,6 +238,31 @@ module.exports = async function booksTests(test) {
       const rent = (await entries()).filter((e) => /^recurring:/.test(e.idempotency_key || ''));
       assert.deepStrictEqual(rent.map((e) => e.entry_date), ['2026-11-01']);
       await assert.rejects(() => books.saveRecurring({ name: 'x', category: 'nope', amount: '1', paidFrom: 'cash' }), /نوع المصروف/);
+    });
+
+    await test('books e2e: deposit typo and fix 200 → 2000 → 200 → 2000 → 200 on the real database; two devices post once', async () => {
+      let tag = '200';
+      const ord = () => order1001({ id: 'gid://shopify/Order/1020', legacyId: '1020', name: '#1020', total: 2270, items: [{ title: 'خمار', variantId: 'v600', price: 1100, quantity: 2 }], tags: [`deposit-${tag}`] });
+      const mk = () => new Books({ accounting: acct, getOrders: () => [ord()], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books3-')), now: clock, getShopify: () => shop });
+      const b3 = mk();
+      const depKeys = async () => (await keys()).filter((k) => k.startsWith('order:1020:deposit:'));
+      for (const v of ['200', '2000', '200', '2000', '200']) {
+        tag = v;
+        await b3.postOrders();
+        const st = (await b3.ledgerFor(['1020'])).get('1020');
+        eq(st.prepaid, v, `books = tag ${v}`);
+      }
+      assert.deepStrictEqual((await depKeys()).sort(), [1, 2, 3, 4, 5].map((n) => `order:1020:deposit:${n}`));
+      assert.strictEqual((await b3.postOrders()).queued, 0, 'same tag again: nothing');
+      // Two devices see the same change at once: same key, one entry.
+      tag = '2000';
+      const b4 = mk();
+      await Promise.all([b3.postOrders(), b4.postOrders()]);
+      eq((await b3.ledgerFor(['1020'])).get('1020').prepaid, 2000);
+      assert.strictEqual((await depKeys()).length, 6);
+      tag = '200';
+      await b3.postOrders();
+      eq((await b3.ledgerFor(['1020'])).get('1020').prepaid, 200);
     });
 
     await test('books e2e: Shopify refusing the cost query does not stop posting; the costs screen says why', async () => {

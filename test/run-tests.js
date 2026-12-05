@@ -728,6 +728,26 @@ const rawOrder = (over = {}) => ({
   });
 
   console.log('\nShopify: lifecycle writes and restock');
+  await test('deposit: refuses more than the order total; a correction adds the new tag, then removes the old ones', async () => {
+    const ops = [];
+    mockFetch((url, body) => {
+      if (url.endsWith('access_token')) return [200, { access_token: 't', expires_in: 86399 }];
+      const q = body.query;
+      if (q.includes('tagsAdd')) { ops.push(['add', body.variables.tags]); return [200, { data: { tagsAdd: { node: { id: 'x' }, userErrors: [] } } }]; }
+      if (q.includes('tagsRemove')) { ops.push(['remove', body.variables.tags]); return [200, { data: { tagsRemove: { node: { id: 'x' }, userErrors: [] } } }]; }
+      return [500, {}];
+    });
+    const c = new ShopifyClient(() => cfg);
+    const o = { id: 'gid://shopify/Order/1', total: 470, tags: ['deposit-2000', 'deposit-300', 'shipped'] };
+    await assert.rejects(() => c.setDeposit(o, '٥٠٠'), /أكبر من إجمالي الأوردر/);
+    await assert.rejects(() => c.setDeposit(o, '0'), /غير صالح/);
+    assert.deepStrictEqual(ops, [], 'nothing written when refused');
+    await c.setDeposit(o, '200');
+    assert.deepStrictEqual(ops, [['add', ['deposit-200']], ['remove', ['deposit-2000', 'deposit-300']]]);
+    ops.length = 0;
+    await c.setDeposit({ ...o, tags: ['deposit-200'] }, '200');
+    assert.deepStrictEqual(ops, [['add', ['deposit-200']]], 'same amount: nothing to remove');
+  });
   await test('a lifecycle step writes metafields first and the tag last (no tag if metafields fail)', async () => {
     const ops = [];
     let failMeta = false;
@@ -851,10 +871,14 @@ const rawOrder = (over = {}) => ({
     await assert.rejects(() => c.createMessageOrder({ lineItems: [] }), /Due on fulfillment/);
   });
 
-  await test('tags are only added (tagsAdd), never removed', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'src/main/shopify.js'), 'utf8') + fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+  await test('tags are only added (tagsAdd); the one exception is removing an old deposit tag', () => {
+    const shop = fs.readFileSync(path.join(ROOT, 'src/main/shopify.js'), 'utf8');
+    const src = shop + fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
     assert.ok(src.includes('tagsAdd('));
-    assert.ok(!/tagsRemove|orderUpdate/.test(src), 'no tagsRemove / orderUpdate (which would overwrite tags)');
+    assert.ok(!/orderUpdate/.test(src), 'no orderUpdate (which would overwrite tags)');
+    assert.strictEqual((src.match(/tagsRemove\(/g) || []).length, 1, 'tagsRemove only in removeTags');
+    assert.deepStrictEqual((src.match(/\.removeTags\(/g) || []).length, 1, 'removeTags called only from setDeposit');
+    assert.ok(/async setDeposit[\s\S]*?\.removeTags\(/.test(shop));
   });
 
   await require('./rules-tests')(test);

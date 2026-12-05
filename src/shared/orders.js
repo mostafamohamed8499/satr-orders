@@ -27,7 +27,7 @@
   const round2 = (n) => Math.round(n * 100) / 100;
   const hasTag = (o, t) => (o.tags || []).some((x) => x.toLowerCase() === t);
 
-  /** deposit-<amount> tags; tags are only ever added, so if there are several the largest wins. */
+  /** deposit-<amount> tag (a correction replaces it; if several are left, the largest wins). */
   function depositAmount(o) {
     let max = 0;
     for (const t of o.tags || []) {

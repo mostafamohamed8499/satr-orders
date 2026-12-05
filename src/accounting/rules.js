@@ -15,7 +15,7 @@ const ROUNDING_LIMIT = money('0.01'); // س15
 
 // ─── Keys (§4) ─────────────────────────────────────────────────────────────
 const KEY = {
-  deposit: (id, total) => `order:${id}:deposit:${money(total)}`,
+  deposit: (id, n) => `order:${id}:deposit:${n}`,
   paid: (id) => `order:${id}:paid`,
   delivered: (id) => `order:${id}:delivered`,
   cogs: (id) => `order:${id}:cogs`,
@@ -159,7 +159,24 @@ function moneyTimes(price, qty) {
  * credited: everything ever credited to customer_deposits for it (deposits, full payment, opening).
  * delivered: { sales, shipping } as posted at delivery, to notice later changes.
  */
-const emptyState = () => ({ keys: new Set(), prepaid: ZERO, credited: ZERO, delivered: null, entries: new Map() });
+const emptyState = () => ({ keys: new Set(), prepaid: ZERO, credited: ZERO, moved: ZERO, depositCount: 0, delivered: null, entries: new Map() });
+
+/** Entries whose deposit lines are money the customer paid ahead (س1, س1ب, س14): they count net. */
+const DEPOSIT_TYPES = new Set(['order_deposit', 'order_paid', 'opening_deposit']);
+
+/**
+ * What one live entry adds to an order's recorded deposits (st.credited): deposit entries count net
+ * (a correction debits), a deposit moved in from another order counts its credit, reversals and
+ * reversed entries count nothing (the original's status is 'reversed').
+ */
+function addCredited(st, sourceType, status, line) {
+  if (status === 'reversed' || sourceType === 'reversal') return;
+  if (DEPOSIT_TYPES.has(sourceType)) st.credited = st.credited.plus(line.credit).minus(line.debit);
+  else {
+    st.credited = st.credited.plus(line.credit);
+    if (sourceType === 'deposit_move') st.moved = st.moved.plus(line.credit);
+  }
+}
 
 // ─── Orders: س1, س1ب, س3, س4, س4ب, س7, س13 ─────────────────────────────────
 
@@ -185,8 +202,9 @@ function planOrder(o, ledger = emptyState(), ctx) {
     for (const l of draft.lines) {
       if (l.account.key !== 'customer_deposits') continue;
       st.prepaid = st.prepaid.plus(l.credit).minus(l.debit);
-      st.credited = st.credited.plus(l.credit);
+      addCredited(st, draft.sourceType, 'posted', { credit: money(l.credit), debit: money(l.debit) });
     }
+    if (draft.sourceType === 'order_deposit') st.depositCount++;
   };
   const blockClosed = (day, what) => {
     if (!isClosed(day)) return false;
@@ -203,19 +221,25 @@ function planOrder(o, ledger = emptyState(), ctx) {
     return { entries, reviews, facts: f };
   }
 
-  // س1 — deposit added or increased: only the difference.
-  if (f.deposit.gt(st.credited) && !f.paid) {
-    if (st.keys.has(KEY.delivered(f.id))) {
+  // س1 — deposit added, raised or corrected: tag − deposits recorded in the books, keyed by sequence.
+  const diff = f.deposit.minus(st.credited);
+  if (!f.paid && !st.keys.has(KEY.paid(f.id)) && !diff.isZero() && !(diff.lt(0) && st.moved.gt(0))) {
+    const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some((k) => st.keys.has(k(f.id)));
+    if (diff.gt(0) && st.keys.has(KEY.delivered(f.id))) {
       reviews.push(review(rk('deposit_after_delivery'), 'العربون اتضاف أو زاد بعد ما الأوردر اتسجّل إنه اتسلّم', { order: f.name, orderId: f.id }));
+    } else if (diff.lt(0) && closedOut) {
+      reviews.push(review(rk('deposit_lowered_late'), 'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض', { order: f.name, orderId: f.id }));
+    } else if (diff.lt(0) && st.keys.has(KEY.openingDeposit(f.id))) {
+      reviews.push(review(rk('deposit_below_opening'), 'العربون قلّ عن العربون الافتتاحي', { order: f.name, orderId: f.id }));
     } else if (!(today < start) && !blockClosed(today, 'deposit')) {
-      const amount = f.deposit.minus(st.credited);
+      const amount = diff.abs();
       push({
         entryDate: today,
-        description: `عربون ${f.name}`,
+        description: diff.gt(0) ? `عربون ${f.name}` : `تصحيح عربون ${f.name}`,
         sourceType: 'order_deposit',
         sourceRef: f.id,
-        idempotencyKey: KEY.deposit(f.id, f.deposit),
-        lines: [dr(f.wallet, amount, ref), cr('customer_deposits', amount, ref)],
+        idempotencyKey: KEY.deposit(f.id, st.depositCount + 1),
+        lines: diff.gt(0) ? [dr(f.wallet, amount, ref), cr('customer_deposits', amount, ref)] : [dr('customer_deposits', amount, ref), cr(f.wallet, amount, ref)],
       });
     }
   }
@@ -668,13 +692,13 @@ function orderStates(entries) {
     for (const ref of refs) {
       const st = get(String(ref));
       if (e.idempotency_key) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); }
+      if (e.source_type === 'order_deposit') st.depositCount++;
       let sales = ZERO; let ship = ZERO;
       for (const l of e.lines) {
         if (String(l.order_ref) !== String(ref)) continue;
         if (l.account_key === 'customer_deposits') {
           st.prepaid = st.prepaid.plus(l.credit).minus(l.debit);
-          if (e.source_type !== 'reversal') st.credited = st.credited.plus(l.credit);
-          else st.credited = st.credited.minus(l.debit);
+          addCredited(st, e.source_type, e.status, { credit: money(l.credit), debit: money(l.debit) });
         }
         if (l.account_key === 'sales_revenue') sales = sales.plus(l.credit).minus(l.debit);
         if (l.account_key === 'shipping_income') ship = ship.plus(l.credit).minus(l.debit);

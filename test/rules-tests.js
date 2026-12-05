@@ -96,7 +96,7 @@ module.exports = async function rulesTests(test) {
     // س1 — the deposit.
     let p = L.sync(depositOrder(), ctx());
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr customer_deposits 400', 'Dr vodafone_cash 400']]);
-    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:deposit:400');
+    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:deposit:1');
     // س2 — shipped: nothing.
     p = L.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx());
     assert.strictEqual(p.entries.length, 0);
@@ -217,12 +217,38 @@ module.exports = async function rulesTests(test) {
     assert.strictEqual(L.entries.length, n + 2);
   });
 
+  await test('س1: deposit typo and fix 200 → 2000 → 200 → 2000 → 200 — books match the tag, keys by sequence, retry is one entry', () => {
+    const L = new MiniLedger();
+    const big = (over) => depositOrder({ total: 2270, items: [{ title: 'خمار', variantId: 'v600', price: 1100, quantity: 2 }], ...over });
+    const keys = [];
+    for (const v of ['200', '2000', '200', '2000', '200']) {
+      const p = L.sync(big({ tags: [`deposit-${v}`] }), ctx());
+      keys.push(...p.entries.map((e) => e.idempotencyKey));
+      eq(L.bal('customer_deposits', '1001'), money(0).minus(v), `books = tag ${v}`);
+      eq(L.bal('vodafone_cash'), v, `wallet = tag ${v}`);
+    }
+    assert.deepStrictEqual(keys, [1, 2, 3, 4, 5].map((n) => `order:1001:deposit:${n}`));
+    // The same event planned twice from the same books (queue retry, two devices): one entry.
+    const st = R.orderStates(L.entries).get('1001');
+    const a = R.planOrder(big({ tags: ['deposit-2000'] }), st, ctx());
+    const b = R.planOrder(big({ tags: ['deposit-2000'] }), st, ctx());
+    assert.strictEqual(a.entries[0].idempotencyKey, b.entries[0].idempotencyKey);
+    L.postAll([...a.entries, ...b.entries]);
+    eq(L.bal('customer_deposits', '1001'), -2000, 'posted once');
+    // Lower after delivery, or with an opening deposit: no entry, review.
+    const d = L.sync(big({ tags: ['deposit-2000', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx());
+    assert.ok(d.entries.some((e) => e.sourceType === 'order_delivered'));
+    const after = L.sync(big({ tags: ['deposit-200', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx());
+    assert.deepStrictEqual(after.entries, []);
+    assert.ok(after.reviews.some((r) => /بعد ما الأوردر اتسجّل إنه اتسلّم/.test(r.reason)));
+  });
+
   await test('س1: a bigger deposit posts only the difference; a COD order marked paid is not prepaid', () => {
     const L = new MiniLedger();
     L.sync(depositOrder({ tags: ['deposit-200'] }), ctx());
     const p = L.sync(depositOrder({ tags: ['deposit-200', 'deposit-400'] }), ctx());
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr customer_deposits 200', 'Dr vodafone_cash 200']]);
-    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:deposit:400');
+    assert.strictEqual(p.entries[0].idempotencyKey, 'order:1001:deposit:2');
     eq(L.bal('customer_deposits', '1001'), -400);
     assert.strictEqual(L.sync(depositOrder({ tags: ['deposit-400'], financialStatus: 'PAID' }), ctx()).entries.length, 0);
   });
