@@ -495,6 +495,29 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
   });
 
+  await test('س7 F2: cancelled after delivery → «اتلغى بعد ما اتسلّم», no forfeit, no new entry', () => {
+    const dlv = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z', ...over });
+    // Delivery posted, then cancelled in Shopify.
+    const L = new MiniLedger();
+    L.sync(dlv(), ctx());
+    const n = L.entries.length;
+    let p = L.sync(dlv({ cancelledAt: '2027-01-12T10:00:00Z' }), ctx({ today: '2027-01-12' }));
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => [r.key, r.reason])], [[], [['order:1001:cancelled_after_delivery', 'اتلغى بعد ما اتسلّم']]]);
+    assert.strictEqual(L.entries.length, n);
+    // «delivered» and cancelled before the delivery was posted: the deposit is recorded, nothing else.
+    const L2 = new MiniLedger();
+    L2.sync(depositOrder(), ctx());
+    p = L2.sync(dlv({ cancelledAt: '2027-01-09T12:00:00Z' }), ctx());
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], ['order:1001:cancelled_after_delivery']]);
+    eq(L2.credit('customer_deposits', '1001'), 400);
+    eq(L2.credit('forfeited_deposits'), 0);
+    // A plain cancellation (never delivered) still forfeits the deposit (س7).
+    const L3 = new MiniLedger();
+    L3.sync(depositOrder(), ctx());
+    p = L3.sync(depositOrder({ cancelledAt: '2027-01-09T12:00:00Z' }), ctx());
+    assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:forfeit']);
+  });
+
   await test('س1 F8: the deposit is dated satr.deposit_at (else the day seen), never after the delivery / return / cancel day', () => {
     const plan = (over, c = {}) => R.planOrder(depositOrder(over), R.emptyState(), ctx(c)).entries.map((e) => e.entryDate);
     assert.deepStrictEqual(plan({ depositAt: '2027-01-08' }), ['2027-01-08'], 'deposit_at');

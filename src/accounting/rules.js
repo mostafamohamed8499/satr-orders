@@ -366,8 +366,15 @@ function planOrder(o, ledger = emptyState(), ctx) {
     return { entries, reviews, facts: f };
   }
 
+  // س7 — cancelled after delivery (or «delivered» + cancelled before the delivery was posted):
+  // nothing automatic, neither the delivery nor a forfeit (F2).
+  if (f.delivered && f.cancelled) {
+    reviews.push(review(rk('cancelled_after_delivery'), 'اتلغى بعد ما اتسلّم', { order: f.name, orderId: f.id }));
+    return { entries, reviews, facts: f };
+  }
+
   // س3 — delivered: revenue, and its cost.
-  if (f.delivered && !f.cancelled) {
+  if (f.delivered) {
     const day = f.deliveredDay || today;
     if (live(KEY.delivered)) {
       const p = st.delivered;

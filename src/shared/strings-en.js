@@ -689,6 +689,7 @@
     'الكشف ده اتسجّل قبل كده بتاريخ {day} ولسه مستني يتبعت، فمتسجّلش تاني.': 'This statement was already recorded on {day} and is still waiting to be sent, so it was not recorded again.',
     'الكشف ده اتسجّل قبل كده': 'Statement already recorded',
     'افتح القيد': 'Open the entry',
+    'اتلغى بعد ما اتسلّم': 'Cancelled after delivery',
     'التحصيل اتسجّل على Shopify. الحسابات مش متاحة دلوقتي، فالقيد اتحفظ على الجهاز وهيتبعت لوحده لما الاتصال يرجع.': 'The settlement is saved on Shopify. The books are not reachable right now, so the entry is kept on this device and will be sent when the connection is back.',
     'القيد مش في آخر 150 قيد': 'The entry is not among the last 150',
     'سطر كمان': 'Another line',
