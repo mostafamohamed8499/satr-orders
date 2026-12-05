@@ -86,7 +86,18 @@ module.exports = async function booksTests(test) {
       assert.match(r.blocked, /بداية الدفاتر/);
       await books.setBooksStart('2026-10-01');
       assert.match((await books.postOrders()).blocked, /الأرصدة الافتتاحية/);
+      // Manual postings and recurring expenses wait for the opening balances too.
+      await assert.rejects(() => books.action('expense', { day: '2026-10-02', category: 'rent', amount: '100', paidFrom: 'cash' }), /الأرصدة الافتتاحية الأول/);
+      await assert.rejects(() => books.settle({ ref: 'BH-0', day: '2026-10-02', wallet: 'bank', received: '10' }), /الأرصدة الافتتاحية الأول/);
+      await assert.rejects(() => books.refund('990', 'cash', '2026-10-02'), /الأرصدة الافتتاحية الأول/);
+      await assert.rejects(() => books.importMeta([['Day', 'Amount spent (EGP)'], ['2026-10-02', '50']], parseAmount), /الأرصدة الافتتاحية الأول/);
+      assert.strictEqual(await books.postRecurringDue(), 0);
+      // The opening balances can't be entered before the start day comes.
+      now = Date.parse('2026-09-28T12:00:00Z');
+      await assert.rejects(() => books.postOpening({ booksStart: '2026-10-01', cash: '5000' }), /يوم بداية الدفاتر/);
+      now = Date.parse('2026-10-03T12:00:00Z');
       assert.strictEqual((await entries()).length, 0);
+      assert.strictEqual(acct.queue.items.length, 0, 'nothing was queued either');
     });
 
     await test('books e2e: opening — per-order deposit (example 4) and in-transit stock prefilled from the orders', async () => {
@@ -103,6 +114,7 @@ module.exports = async function booksTests(test) {
       assert.ok((await books.info()).openingPosted);
       assert.deepStrictEqual(await keys(), ['order:990:opening_deposit']);
       await assert.rejects(() => books.postOpening({ booksStart: '2026-10-01', cash: '1' }), /متسجّلة قبل كده/);
+      await assert.rejects(() => books.action('expense', { day: '2026-09-30', category: 'rent', amount: '100', paidFrom: 'cash' }), /قبل بداية الدفاتر/);
     });
 
     await test('books e2e: sync posts the deposits; the same sync again adds nothing (idempotency)', async () => {

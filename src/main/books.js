@@ -243,7 +243,7 @@ class Books {
   async autoBlocker() {
     if (!this.ready()) return t('الحسابات مش متوصّلة');
     const info = await this.info();
-    if (!info.booksStart) return t('حدّد تاريخ بداية الدفاتر الأول');
+    if (!info.booksStart) return t('حدّدي تاريخ بداية الدفاتر الأول');
     if (!info.openingPosted) return t('الترحيل الأوتوماتيك هيبدأ بعد ما تسجّلي الأرصدة الافتتاحية');
     return '';
   }
@@ -278,9 +278,8 @@ class Books {
 
   /** Recurring expenses that are due (س8): one entry per expense per month, posted once. */
   async postRecurringDue() {
-    if (!this.ready()) return 0;
+    if (await this.autoBlocker()) return 0;
     const info = await this.info();
-    if (!info.booksStart) return 0;
     const rows = await this.acct.client.selectAll('recurring_expenses', `org_id=eq.${this.org()}&is_active=eq.true`);
     const today = this.today();
     let n = 0;
@@ -300,6 +299,18 @@ class Books {
     return n;
   }
 
+  /**
+   * Manual postings wait for the same thing as the automatic ones: a books start date and the
+   * opening balances. A day before the books start is refused too (it belongs to the opening).
+   */
+  async needOpenBooks(day = '') {
+    const info = await this.info(true);
+    if (!info.booksStart) throw new Error(t('حدّدي تاريخ بداية الدفاتر الأول'));
+    if (!info.openingPosted) throw new Error(t('سجّلي الأرصدة الافتتاحية الأول من «البداية والقفل»'));
+    if (day && day < info.booksStart) throw new Error(t('التاريخ ده قبل بداية الدفاتر ({d})', { d: info.booksStart }));
+    return info;
+  }
+
   // ─── Settlement (س6) ───────────────────────────────────────────────────────
 
   /**
@@ -307,7 +318,7 @@ class Books {
    *       expectedCod, diffs: [{ orderId, order, diff }] }
    */
   async settle(p) {
-    needDay(p.day);
+    await this.needOpenBooks(needDay(p.day));
     const entries = tr(() => R.planSettlement(p));
     for (const e of entries) this.acct.enqueue(e, e.description);
     const diffs = (p.diffs || []).filter((d) => Math.abs(Number(d.diff)) >= 0.01);
@@ -321,6 +332,7 @@ class Books {
   /** One manual action from the screens. Returns { id } or { queued: true }. */
   async action(kind, p = {}) {
     const day = needDay(p.day || this.today());
+    await this.needOpenBooks(day);
     const key = p.key || `app:${uuid()}`;
     let draft;
     switch (kind) {
@@ -378,6 +390,7 @@ class Books {
 
   /** س7 «رجّعت العربون»: reverse the forfeit (if any), then Dr deposits / Cr wallet. */
   async refund(orderId, wallet, day) {
+    await this.needOpenBooks(day);
     const o = this.findOrder(orderId);
     if (!o) throw new Error(t('الأوردر مش موجود'));
     const entries = await this.ledgerEntries([String(o.legacyId)]);
@@ -399,6 +412,7 @@ class Books {
 
   /** Exchange: move the deposit held on one order to the new order (Dr deposits old / Cr deposits new). */
   async exchange(fromId, toRef, day) {
+    await this.needOpenBooks(day);
     const from = this.findOrder(fromId);
     const to = this.findOrder(toRef);
     if (!from || !to) throw new Error(t('الأوردر مش موجود'));
@@ -423,8 +437,7 @@ class Books {
   async importMeta(table, parseAmount) {
     const parsed = R.parseMetaSpend(table, parseAmount);
     if (parsed.missing.length) throw new Error(t('مش لاقي عمود اليوم أو المبلغ المصروف في الملف'));
-    const info = await this.info(true);
-    if (!info.booksStart) throw new Error(t('حدّد تاريخ بداية الدفاتر الأول'));
+    const info = await this.needOpenBooks();
     const live = await this.acct.client.selectAll('journal_entries', `org_id=eq.${this.org()}&source_type=eq.meta_ads&status=eq.posted`);
     const recorded = new Map(live.map((e) => [e.source_ref, { id: e.id, amount: String(e.idempotency_key).split(':').pop() }]));
     const plan = R.planMetaSpend(parsed.days, { currency: parsed.currency, booksStart: info.booksStart, today: this.today(), closedThrough: info.closedThrough, recorded });
@@ -456,6 +469,7 @@ class Books {
    */
   async postOpening(v) {
     const day = needDay(v.booksStart);
+    if (this.today() < day) throw new Error(t('الأرصدة الافتتاحية بتتسجّل يوم بداية الدفاتر ({d}) أو بعده، بالأرصدة الحقيقية بتاعة اليوم ده', { d: day }));
     const info = await this.info(true);
     if (info.openingPosted) throw new Error(t('الأرصدة الافتتاحية متسجّلة قبل كده. لو عايزة تغيّريها اعكسي قيدها الأول من «القيود».'));
     if (info.booksStart !== day) await this.setBooksStart(day);

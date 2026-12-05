@@ -481,6 +481,8 @@ async function bkSetup(body) {
   const gw = Object.entries(o.gatewayWallets || {});
   const months = (info.periods || []).slice().reverse();
   body.innerHTML = `
+    ${info.openingPosted ? '' : `<div class="card bk-warn" id="opReminder"><b>${esc(t('تذكير: الأرصدة الافتتاحية لسه ما اتسجّلتش، ولحد ما تتسجّل مفيش أي قيد بيتسجّل.'))}</b>
+      <p>${esc(t('يوم {d}: اختاري تاريخ البداية، هاتي عرابين الأوردرات المفتوحة، واكتبي الأرصدة الحقيقية للخزينة وفودافون كاش والبنك والكريدت كارد، وتحصيل بلاك هورس، والمخزون (اللي في المخزن + القطع اللي مع بلاك هورس).', { d: info.booksStart || '2027-01-01' }))}</p></div>`}
     <div class="form-grid bk-grid">
       <div class="card">
         <h3>${esc(t('بداية الدفاتر والأرصدة الافتتاحية'))}</h3>
