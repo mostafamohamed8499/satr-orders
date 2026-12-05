@@ -328,7 +328,9 @@ function planOrder(o, ledger = emptyState(), ctx) {
   // The new order of an exchange (a deposit moved in, س4): no tag = nothing to post; a tag below
   // what is held → review, and the delivery waits for the tag to be corrected (F5).
   const movedNoTag = diff.lt(0) && st.moved.gt(0) && f.deposit.isZero();
-  if (!f.paid && !live(KEY.paid) && diff.lt(0) && st.moved.gt(0) && !movedNoTag) {
+  // Only a tag below the moved amount is wrong; a tag lowered but still above it is a normal
+  // correction of the new part (س1), back to the wallet it was recorded in (N4).
+  if (!f.paid && !live(KEY.paid) && diff.lt(0) && st.moved.gt(0) && !movedNoTag && f.deposit.lt(st.moved)) {
     reviews.push(review(rk('deposit_below_moved'), 'العربون على الأوردر أقل من العربون اللي اتنقل له من الأوردر القديم: صحّح التاج للعربون الكلي', { order: f.name, orderId: f.id }));
   } else if (!f.paid && !live(KEY.paid) && !diff.isZero() && !movedNoTag) {
     const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
