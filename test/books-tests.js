@@ -388,6 +388,29 @@ module.exports = async function booksTests(test) {
       assert.ok((await b6.settle(st6)).duplicate, 'and once sent, the same statement is named again');
     });
 
+    await test('books e2e: F4 — one sync posts a new delivered order\'s deposit, then (second pass, after the queue is sent) its delivery', async () => {
+      const o = order1001({ id: 'gid://shopify/Order/1040', legacyId: '1040', name: '#1040', createdAt: '2026-11-03T10:00:00Z', tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2026-11-06T10:00:00Z' });
+      const b7 = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books7-')), now: clock, getShopify: () => shop });
+      const r = await b7.postOrders();
+      assert.strictEqual(r.queued, 3);
+      const mine = (await entries()).filter((e) => /^order:1040:/.test(e.idempotency_key || ''));
+      assert.deepStrictEqual(mine.map((e) => e.idempotency_key), ['order:1040:deposit:1', 'order:1040:delivered', 'order:1040:cogs'], 'deposit sent before the delivery is planned');
+      assert.strictEqual(b7.listReviews().length, 0);
+      eq((await b7.ledgerFor(['1040'])).get('1040').prepaid, 0);
+      // A deposit still waiting in this device's queue (not confirmed yet): the delivery waits for it.
+      const o2 = { ...o, id: 'gid://shopify/Order/1041', legacyId: '1041', name: '#1041' };
+      const b8 = new Books({ accounting: acct, getOrders: () => [o2], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books8-')), now: clock, getShopify: () => shop });
+      const R = require('../src/accounting/rules');
+      const dep = R.planOrder({ ...o2, tags: ['deposit-400'] }, R.emptyState(), { ...(await b8.ctx()) }).entries[0];
+      acct.enqueue(dep, 'queued deposit');
+      assert.strictEqual((await b8.postOrders()).queued, 0, 'a queued deposit holds the delivery back');
+      assert.deepStrictEqual((await keys()).filter((k) => k.startsWith('order:1041:')), []);
+      assert.strictEqual(b8.listReviews().length, 0);
+      await acct.flush();
+      await b8.postOrders();
+      assert.deepStrictEqual((await keys()).filter((k) => k.startsWith('order:1041:')).sort(), ['order:1041:cogs', 'order:1041:delivered', 'order:1041:deposit:1']);
+    });
+
     await test('books e2e: every report runs and the books still balance', async () => {
       for (const k of ['pl', 'income', 'bs', 'tb', 'cash', 'products', 'ads']) {
         const r = await books.report(k, '2026-10-01', '2026-11-30');

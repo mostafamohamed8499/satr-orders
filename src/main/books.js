@@ -298,17 +298,28 @@ class Books {
       try {
         const blocker = await this.autoBlocker();
         if (blocker) { this.lastRun = { at: this.now(), blocked: blocker }; return this.lastRun; }
-        const list = await this.withShopifyCosts((orders || this.getOrders()).filter((o) => o && (o.legacyId || o.id)));
+        let list = await this.withShopifyCosts((orders || this.getOrders()).filter((o) => o && (o.legacyId || o.id)));
         const ctx = await this.ctx();
-        const states = await this.ledgerFor([...new Set(list.map((o) => String(o.legacyId)))]);
         let queued = 0;
-        for (const o of list) {
-          const p = R.planOrder(o, states.get(String(o.legacyId)) || R.emptyState(), ctx);
-          for (const e of p.entries) { this.acct.enqueue(e, `${e.description}`); queued++; }
-          this.setOrderReviews(String(o.legacyId), p.reviews);
+        // A delivery waits for the deposit / payment planned with it (rules F4): once the queue is
+        // sent, those orders are planned again from what the database now holds.
+        for (let pass = 0; pass < 3 && list.length; pass++) {
+          const states = await this.ledgerFor([...new Set(list.map((o) => String(o.legacyId)))]);
+          const again = [];
+          let n = 0;
+          for (const o of list) {
+            const p = R.planOrder(o, states.get(String(o.legacyId)) || R.emptyState(), ctx);
+            for (const e of p.entries) { this.acct.enqueue(e, `${e.description}`); n++; }
+            this.setOrderReviews(String(o.legacyId), p.reviews);
+            if (p.deferred) again.push(o);
+          }
+          this.save();
+          queued += n;
+          if (!n) break;
+          const r = await this.acct.flush();
+          if (r.stoppedBy || this.acct.queue.items.length) break;
+          list = again;
         }
-        this.save();
-        if (queued) await this.acct.flush();
         this.lastRun = { at: this.now(), queued, orders: list.length };
         this.acct.emit('status', this.acct.status());
         return this.lastRun;

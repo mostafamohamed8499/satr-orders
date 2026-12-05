@@ -54,11 +54,21 @@ class MiniLedger {
   }
   state(ref) { return R.orderStates(this.entries).get(String(ref)) || R.emptyState(); }
   count(type) { return this.entries.filter((e) => e.source_type === type).length; }
-  /** One sync pass for one order: plan from what the ledger holds, post. */
+  /**
+   * One sync for one order, like books.postOrders: plan from what the ledger holds, post; a delivery
+   * deferred behind the deposit / payment planned with it (F4) is planned again once those are in.
+   * Returns every entry posted, and the last pass's reviews.
+   */
   sync(o, ctx) {
-    const p = R.planOrder(o, this.state(o.legacyId), ctx);
-    this.postAll(p.entries);
-    return p;
+    const entries = [];
+    let p;
+    for (let pass = 0; pass < 3; pass++) {
+      p = R.planOrder(o, this.state(o.legacyId), ctx);
+      this.postAll(p.entries);
+      entries.push(...p.entries);
+      if (!p.deferred || !p.entries.length) break;
+    }
+    return { ...p, entries };
   }
 }
 
@@ -483,6 +493,30 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), [['order:1001:deposit:3', ['Cr customer_deposits 300', 'Dr bank 300']]]);
     p = L3.sync(o(150, 'cash'), ctx());
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
+  });
+
+  await test('س3 F4: the delivery never goes in the same pass as the deposit / payment it clears, nor while one is queued (no review)', () => {
+    const delivered = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z' });
+    let p = R.planOrder(delivered, R.emptyState(), ctx());
+    assert.deepStrictEqual([p.entries.map((e) => e.sourceType), p.deferred, p.reviews], [['order_deposit'], true, []]);
+    // A paid order too.
+    const paid = depositOrder({ tags: ['shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z', financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T11:00:00Z' });
+    p = R.planOrder(paid, R.emptyState(), ctx());
+    assert.deepStrictEqual([p.entries.map((e) => e.sourceType), p.deferred], [['order_paid'], true]);
+    // The deposit is only queued on this device (not confirmed): the delivery waits.
+    const queued = [{ id: 'queued:1', idempotency_key: 'order:1001:deposit:1', status: 'posted', source_type: 'order_deposit',
+      lines: [{ account_key: 'vodafone_cash', debit: '400', credit: '0', order_ref: '1001' }, { account_key: 'customer_deposits', debit: '0', credit: '400', order_ref: '1001' }] }];
+    p = R.planOrder(delivered, R.orderStates(queued).get('1001'), ctx());
+    assert.deepStrictEqual([p.entries, p.deferred, p.reviews], [[], true, []]);
+    // Confirmed by the database: the delivery goes.
+    p = R.planOrder(delivered, R.orderStates([{ ...queued[0], id: 'e1' }]).get('1001'), ctx());
+    assert.deepStrictEqual(p.entries.map((e) => e.sourceType), ['order_delivered', 'order_cogs']);
+    // The review's scenario: the other device's 400 is in the books, the tag says 500 → +100 first, then the delivery of 500.
+    const L = new MiniLedger();
+    L.sync(depositOrder(), ctx());
+    p = L.sync(depositOrder({ tags: ['deposit-500', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z' }), ctx());
+    assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:deposit:2', 'order:1001:delivered', 'order:1001:cogs']);
+    eq(L.credit('customer_deposits', '1001'), 0);
   });
 
   await test('§4 «اعكس وأعد الحساب»: a reversed delivery, cost, full payment or forfeit is posted again from the order (#2, #3)', () => {

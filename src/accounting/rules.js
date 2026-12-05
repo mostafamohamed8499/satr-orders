@@ -213,6 +213,8 @@ function moneyTimes(price, qty) {
  * credited: everything ever credited to customer_deposits for it (deposits, full payment, opening).
  * slots: key without revision → { count, live }: how many entries used it (reversed ones too) and
  *   whether one is still live (liveKey / nextKey, §4 «لو عكست قيد أوردر أوتوماتيك»).
+ * pendingPrepay: a deposit / payment / moved deposit for the order is still in this device's queue
+ *   (not confirmed by the database yet): the delivery waits for it (F4).
  * depositWallets: wallet → { net, last }: what live deposit entries (س1) put in each wallet for
  *   the order, and when it last received one — a lowered deposit is taken back from there (F3).
  * delivered: { sales, shipping } as posted at delivery, to notice later changes.
@@ -379,6 +381,13 @@ function planOrder(o, ledger = emptyState(), ctx) {
       if (paidMissing || depositMissing) {
         reviews.push(review(rk('delivery_waits'), paidMissing ? 'التسليم مستني قيد الدفع يتسجّل الأول' : 'التسليم مستني قيد العربون يتسجّل الأول', { order: f.name, orderId: f.id }));
         return { entries, reviews, facts: f };
+      }
+      // The delivery clears what the DATABASE holds as prepaid, so it never goes in the same pass
+      // as a deposit / payment it would clear, nor while one is still queued: if another device
+      // already used that key with another amount, the database keeps the other amount and this
+      // delivery would debit more than was credited (F4). The next pass posts it (no review).
+      if (entries.some((e) => DEPOSIT_TYPES.has(e.sourceType)) || st.pendingPrepay) {
+        return { entries, reviews, facts: f, deferred: true };
       }
       if (blockClosed(day, 'delivered')) return { entries, reviews, facts: f };
       const prepaid = st.prepaid;
@@ -808,6 +817,7 @@ function orderStates(entries) {
         if (l.account_key === 'shipping_income') ship = ship.plus(l.credit).minus(l.debit);
       }
       if (e.source_type === 'order_delivered' && e.status !== 'reversed') st.delivered = { sales, shipping: ship };
+      if (String(e.id).startsWith('queued:') && (DEPOSIT_TYPES.has(e.source_type) || e.source_type === 'deposit_move')) st.pendingPrepay = true;
       if (e.source_type === 'order_deposit' && e.status !== 'reversed') {
         addDepositWallets(st, e.lines.filter((l) => String(l.order_ref) === String(ref)).map((l) => ({ key: l.account_key, debit: money(l.debit), credit: money(l.credit) })));
       }
