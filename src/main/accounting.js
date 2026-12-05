@@ -233,6 +233,7 @@ class Accounting extends EventEmitter {
       idempotency_key: i.args.p_entry.idempotency_key,
       status: 'posted',
       source_type: i.args.p_entry.source_type,
+      entry_date: i.args.p_entry.entry_date,
       lines: i.args.p_lines.map((l) => ({ account_key: l.account_key || null, debit: l.debit, credit: l.credit, order_ref: l.order_ref || null })),
     }));
   }

@@ -139,10 +139,13 @@ module.exports = async function booksTests(test) {
       await books.saveCost('v500', 'شال', '200');
       const r = await books.postOrders();
       assert.strictEqual(r.queued, 5, '2 × (delivery + cost) and one forfeit');
-      const s1 = await books.settle({ ref: 'BH-1', day: '2026-10-15', wallet: 'bank', received: '796', shippingFees: '65', codFees: '9', feeColumns: true });
+      // The statement's orders and amounts make the key (س6), as the settle screens send them.
+      const bh1 = { ref: 'BH-1', day: '2026-10-15', wallet: 'bank', received: '796', shippingFees: '65', codFees: '9', feeColumns: true,
+        lines: [{ orderId: '990', collected: 470, fees: 37 }, { orderId: '1001', collected: 870, fees: 37 }] };
+      const s1 = await books.settle(bh1);
       assert.strictEqual(s1.entries, 2);
       const n = (await entries()).length;
-      await books.settle({ ref: 'BH-1', day: '2026-10-15', wallet: 'bank', received: '796', shippingFees: '65', codFees: '9', feeColumns: true });
+      assert.ok((await books.settle(bh1)).duplicate, 'the same statement again: «اتسجّل قبل كده»');
       assert.strictEqual((await books.postOrders()).queued, 0);
       assert.strictEqual((await entries()).length, n, 'the same statement and sync again: no new entries');
       const o = await books.overview();
@@ -328,6 +331,37 @@ module.exports = async function booksTests(test) {
       const d2 = await byKey('order:1030:delivered#2');
       await assert.rejects(() => b5.reverse(d2.id, 'x', 'manual'), /Shopify down/);
       assert.strictEqual((await byKey('order:1030:delivered#2')).status, 'posted');
+    });
+
+    await test('books e2e: settlement key = the orders and their amounts (س6); the same statement again → «اتسجّل قبل كده» with its entry, never posted twice', async () => {
+      const st = (over = {}) => ({ ref: 'statement.xlsx', day: '2026-11-08', wallet: 'bank', received: '796', shippingFees: '65', codFees: '9', feeColumns: true,
+        lines: [{ orderId: '2001', collected: 500, fees: 40 }, { orderId: '2002', collected: 370, fees: 34 }], ...over });
+      const setl = async () => (await entries()).filter((e) => /^settlement:/.test(e.idempotency_key || '') && e.entry_date === '2026-11-08');
+      const r1 = await books.settle(st());
+      assert.strictEqual(r1.entries, 2);
+      const first = await setl();
+      assert.ok(first.every((e) => !/statement/.test(e.idempotency_key)), 'the file name is not in the key');
+      assert.ok(first.every((e) => /statement\.xlsx/.test(e.description)), 'it is in the description');
+      // The exact same statement again (lines in another order): nothing posted, the earlier entry named.
+      const r2 = await books.settle(st({ lines: [...st().lines].reverse() }));
+      const transfer = first.find((e) => e.source_type === 'settlement');
+      assert.deepStrictEqual([r2.entries, r2.duplicate && r2.duplicate.day, r2.duplicate && r2.duplicate.entryId], [0, '2026-11-08', first.find((e) => e.id === r2.duplicate.entryId) && r2.duplicate.entryId]);
+      assert.ok(Number(r2.duplicate.entryNo) > 0);
+      assert.strictEqual((await setl()).length, 2);
+      // A corrected statement for the same orders with another amount: its own key.
+      const r3 = await books.settle(st({ received: '786', shippingFees: '75', lines: [{ orderId: '2001', collected: 500, fees: 50 }, { orderId: '2002', collected: 370, fees: 34 }] }));
+      assert.strictEqual(r3.entries, 2);
+      assert.strictEqual((await setl()).length, 4);
+      // The first one reversed: the same statement posts again with #2.
+      for (const e of first) await books.reverse(e.id, 'test');
+      const r4 = await books.settle(st());
+      assert.strictEqual(r4.entries, 2);
+      const again = (await setl()).filter((e) => /#2$/.test(e.idempotency_key));
+      assert.deepStrictEqual(again.map((e) => e.idempotency_key.replace(/^settlement:[0-9a-f]+:/, '')).sort(), ['fees#2', 'transfer#2']);
+      // No orders (manual): a new key each time, never deduped by the ref.
+      await books.settle(st({ lines: [], ref: 'BH-1', received: '10', shippingFees: '0', codFees: '0' }));
+      await books.settle(st({ lines: [], ref: 'BH-1', received: '10', shippingFees: '0', codFees: '0' }));
+      assert.strictEqual((await setl()).filter((e) => /BH-1/.test(e.description)).length, 2);
     });
 
     await test('books e2e: every report runs and the books still balance', async () => {

@@ -29,6 +29,20 @@ function translateTable(tbl, en) {
 
 /** Automatic order entries (§4): reversing one offers «اعكس وأعد الحساب» / «اعكس وهسجّله بإيدي». */
 const ORDER_AUTO_TYPES = new Set(['order_deposit', 'order_paid', 'order_delivered', 'order_cogs', 'order_forfeit']);
+/**
+ * س6: the settlement fingerprint — every settled order with its amounts (collected, fees) plus what
+ * arrived, sorted, hashed. '' when the settlement names no order (a new id per settlement then).
+ */
+function settlementFingerprint(p) {
+  const two = (v) => { try { return money(v || 0).toFixed(2); } catch { return '0.00'; } };
+  const lines = (Array.isArray(p.lines) ? p.lines : [])
+    .filter((l) => l && l.orderId != null && String(l.orderId).trim())
+    .map((l) => `${String(l.orderId).trim()}|${two(l.collected)}|${two(l.fees)}`)
+    .sort();
+  if (!lines.length) return '';
+  const fees = [p.shippingFees, p.codFees, p.returnFees].map(two).join('|');
+  return crypto.createHash('sha256').update(JSON.stringify([lines, two(p.received), fees])).digest('hex').slice(0, 20);
+}
 const DEFAULT_GATEWAYS = Object.freeze({ instapay: 'bank', 'bank transfer': 'bank', 'bank deposit': 'bank', 'vodafone cash': 'vodafone_cash', cash: 'cash' });
 const CHUNK = 200;
 /** Same as the rules' product_ref on sales lines: variant, else SKU, else title. */
@@ -320,16 +334,37 @@ class Books {
 
   /**
    * p = { ref, day, wallet, received, shippingFees, codFees, returnFees, feeColumns,
-   *       expectedCod, diffs: [{ orderId, order, diff }] }
+   *       expectedCod, diffs: [{ orderId, order, diff }], lines: [{ orderId, collected, fees }] }
+   * The key is a fingerprint of the settled orders and their amounts plus what arrived (س6), never
+   * the transfer number or the file name; with no orders, a new id per settlement. The exact same
+   * statement again → { duplicate: { day, entryNo, entryId } } and nothing is posted.
    */
   async settle(p) {
     await this.needOpenBooks(needDay(p.day));
-    const entries = tr(() => R.planSettlement(p));
+    const fp = settlementFingerprint(p);
+    const prior = fp ? await this.settlementPrior(fp) : { live: null, count: 0 };
+    if (prior.live) return { entries: 0, sent: 0, duplicate: prior.live };
+    const entries = tr(() => R.planSettlement({ ...p, key: fp || `m${uuid()}`, rev: prior.count + 1 }));
     for (const e of entries) this.acct.enqueue(e, e.description);
     const diffs = (p.diffs || []).filter((d) => Math.abs(Number(d.diff)) >= 0.01);
-    this.addReviews(diffs.map((d) => ({ key: `settlement:${p.ref}:diff:${d.orderId}`, reason: 'المحصّل مختلف عن التحصيل بتاع الأوردر', order: d.order, orderId: d.orderId, amount: String(d.diff) })));
+    const reviewBase = entries[0] ? R.keyBase(entries[0].idempotencyKey).replace(/:(transfer|fees)$/, '') : `settlement:${fp || uuid()}`;
+    this.addReviews(diffs.map((d) => ({ key: `${reviewBase}:diff:${d.orderId}`, reason: 'المحصّل مختلف عن التحصيل بتاع الأوردر', order: d.order, orderId: d.orderId, amount: String(d.diff) })));
     const r = entries.length ? await this.acct.flush() : null;
     return { entries: entries.length, sent: r ? r.sent.length : 0 };
+  }
+
+  /** Earlier settlements with this fingerprint (posted or still queued): a live one, and how many revisions. */
+  async settlementPrior(fp) {
+    const prefix = `settlement:${fp}:`;
+    const rows = await this.acct.client.rest('GET', `journal_entries?select=id,entry_no,entry_date,status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=like.${encodeURIComponent(prefix)}*`);
+    const all = [...(rows || []), ...this.acct.queuedEntries().filter((e) => String(e.idempotency_key || '').startsWith(prefix)).map((e) => ({ ...e, entry_no: null }))];
+    const counts = new Map();
+    for (const e of all) { const b = R.keyBase(e.idempotency_key); counts.set(b, (counts.get(b) || 0) + 1); }
+    const live = all.find((e) => e.status !== 'reversed');
+    return {
+      live: live ? { day: live.entry_date || '', entryNo: live.entry_no, entryId: String(live.id).startsWith('queued:') ? null : live.id } : null,
+      count: Math.max(0, ...counts.values()),
+    };
   }
 
   // ─── Money in and out (س8–س12, س16, س7 refund, exchange) ──────────────────

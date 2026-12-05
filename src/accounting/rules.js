@@ -423,12 +423,17 @@ function refundDraft({ id, name, amount, wallet, day }) {
 
 /**
  * One statement (or «اتحصّل»): the money that arrived, and the fees, as two separate entries.
- * { ref, day, wallet, received, shippingFees, codFees, returnFees, expectedCod, feeColumns }
+ * { key, rev, ref, day, wallet, received, shippingFees, codFees, returnFees, expectedCod, feeColumns }
+ * key: the settlement fingerprint (books.settle: the orders and their amounts, never the file name);
+ * rev > 1 after the earlier entries were reversed. ref (transfer number / file name) is text only.
  * Without fee columns, expectedCod − received counts as shipping costs.
  */
 function planSettlement(p) {
   const ref = String(p.ref || '').trim();
-  if (!ref) throw new Error('رقم التحويل مطلوب');
+  const key = String(p.key || ref).trim();
+  if (!key) throw new Error('رقم التحويل مطلوب');
+  const label = ref || p.day;
+  const rev = Number(p.rev) > 1 ? Number(p.rev) : 1;
   if (p.received && money(p.received).gt(0) && !WALLETS.includes(p.wallet)) throw new Error('اختاري المحفظة اللي التحويل نزل عليها');
   const received = num(p.received);
   let shipping = num(p.shippingFees).plus(num(p.returnFees));
@@ -441,10 +446,10 @@ function planSettlement(p) {
   if (received.gt(0)) {
     entries.push({
       entryDate: p.day,
-      description: `تحويل بلاك هورس ${ref}`,
+      description: `تحويل بلاك هورس ${label}`,
       sourceType: 'settlement',
-      sourceRef: ref,
-      idempotencyKey: KEY.settlementTransfer(ref),
+      sourceRef: ref || key,
+      idempotencyKey: revKey(KEY.settlementTransfer(key), rev),
       lines: [dr(p.wallet, received), cr('courier_receivable', received)],
     });
   }
@@ -452,10 +457,10 @@ function planSettlement(p) {
   if (fees.gt(0)) {
     entries.push({
       entryDate: p.day,
-      description: `رسوم بلاك هورس ${ref}`,
+      description: `رسوم بلاك هورس ${label}`,
       sourceType: 'settlement_fees',
-      sourceRef: ref,
-      idempotencyKey: KEY.settlementFees(ref),
+      sourceRef: ref || key,
+      idempotencyKey: revKey(KEY.settlementFees(key), rev),
       lines: nonZero([dr('shipping_costs', shipping), dr('cod_fees', cod), cr('courier_receivable', fees)]),
     });
   }

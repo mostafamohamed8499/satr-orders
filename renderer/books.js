@@ -59,10 +59,28 @@ const booksOn = () => !!(acctState.status && acctState.status.signedIn);
 async function bkSettle(p) {
   try {
     const r = await bk('settle', p);
+    if (r.duplicate) return bkDuplicateSettlement(r.duplicate);
     if (r.entries) toast(t('اتسجّل في الحسابات ✓'), 'ok');
   } catch (e) {
     toast(t('التحصيل اتسجّل على Shopify، بس الحسابات: {error}', { error: e.message }), 'err');
   }
+}
+
+/** The exact same statement was recorded before (س6): say so, with a link to its entry. Never a ✓. */
+async function bkDuplicateSettlement(d) {
+  const msg = d.entryNo
+    ? t('الكشف ده اتسجّل قبل كده بتاريخ {day} (قيد رقم {no})، فمتسجّلش تاني.', { day: d.day, no: d.entryNo })
+    : t('الكشف ده اتسجّل قبل كده بتاريخ {day} ولسه مستني يتبعت، فمتسجّلش تاني.', { day: d.day });
+  if (!d.entryId) return toast(msg, 'err');
+  const open = await askModal({ title: t('الكشف ده اتسجّل قبل كده'), html: `<p>${esc(msg)}</p>`, okText: t('افتح القيد') });
+  if (open !== null) bkOpenEntry(d.entryId);
+}
+
+/** «القيود» with one entry opened (lines shown, scrolled into view). */
+function bkOpenEntry(entryId) {
+  bkState.tab = 'entries';
+  bkState.focusEntry = String(entryId);
+  showView('books');
 }
 
 // ---------------- shell ----------------
@@ -433,6 +451,8 @@ async function bkEntries(body) {
         <td>${e.status === 'posted' && e.source_type !== 'reversal' ? `<button class="ghost small" data-bkrev="${esc(e.id)}" data-bkauto="${ORDER_AUTO_TYPES.has(e.source_type) ? '1' : ''}">${esc(t('اعكسي'))}</button>` : ''}</td></tr>
         <tr class="bk-lines hidden" data-lines="${esc(e.id)}"><td colspan="6"></td></tr>`).join('')}
     </tbody></table>${list.length ? '' : `<div class="empty">${esc(t('مفيش قيود لسه'))}</div>`}</div>`;
+  const focus = bkState.focusEntry;
+  bkState.focusEntry = null;
   body.onclick = async (e) => {
     const b = e.target.closest('button');
     if (b && b.dataset.bkatt) return busy(b, () => api('booksOpenAttachment', b.dataset.bkatt));
@@ -464,6 +484,13 @@ async function bkEntries(body) {
     }).join('')}</table>`;
     row.classList.remove('hidden');
   };
+  if (focus) {
+    const tr = $(`tr[data-entry="${CSS.escape(focus)}"]`, body);
+    if (!tr) return toast(t('القيد مش في آخر 150 قيد'), 'err');
+    tr.classList.add('bk-focus');
+    tr.scrollIntoView({ block: 'center' });
+    tr.click();
+  }
 }
 
 async function bkManual(btn, accounts) {

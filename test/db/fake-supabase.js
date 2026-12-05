@@ -79,6 +79,13 @@ async function startFakeSupabase() {
     const params = [];
     for (const [k, v] of search) {
       if (['select', 'order', 'limit', 'offset'].includes(k)) continue;
+      const like = /^like\.([\s\S]*)$/.exec(v);
+      if (like) {
+        // PostgREST: * is the wildcard.
+        params.push(like[1].replace(/\*/g, '%'));
+        where.push(`${ident(k)}::text like $${params.length}`);
+        continue;
+      }
       const m = /^eq\.([\s\S]*)$/.exec(v);
       if (!m) throw new Error(`unsupported filter ${k}=${v}`);
       params.push(m[1]);

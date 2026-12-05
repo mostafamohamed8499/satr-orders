@@ -142,7 +142,9 @@ async function doSettle(ids, btn) {
     reportResult(res);
     if (v.wallet && res.done && res.done.length) {
       const expected = L.settledCod(orders, res.done);
-      await bkSettle({ ref: v.ref || `${v.date}:${orders.map((o) => o.name).join(',')}`.slice(0, 200), day: v.date, wallet: v.wallet, received: v.received, feeColumns: false, expectedCod: expected });
+      // The books key is a fingerprint of these orders and amounts (س6); the ref is only the entry's text.
+      const lines = orders.filter((o) => res.done.includes(o.name)).map((o) => ({ orderId: o.legacyId, collected: S.codAmount(o), fees: 0 }));
+      await bkSettle({ ref: v.ref || `${v.date}:${orders.map((o) => o.name).join(',')}`.slice(0, 200), day: v.date, wallet: v.wallet, received: v.received, feeColumns: false, expectedCod: expected, lines });
     }
   });
 }
@@ -403,7 +405,8 @@ function renderStatement() {
       reportResult(res, t('اتحصّل {n} أوردر ✓', { n: res.done.length }));
       if (v.wallet && res.done && res.done.length) {
         const sb = statementBooks(st);
-        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: v.received, ...sb.fees, feeColumns: st.feeColumns, expectedCod: sb.expected, diffs: sb.diffs });
+        const lines = statementLines(st, res.done);
+        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: v.received, ...sb.fees, feeColumns: st.feeColumns, expectedCod: sb.expected, diffs: sb.diffs, lines });
       }
       state.statement = null;
       renderStatement();
@@ -427,6 +430,23 @@ function statementBooks(st) {
     received: Math.max(0, received),
     diffs: picked.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
   };
+}
+
+/**
+ * The statement's lines for the books fingerprint (س6): each settled order with what was collected
+ * and its fees, plus every line that only charged a return fee. A corrected statement for the same
+ * orders with other amounts gets another key; the exact same statement the same key.
+ */
+function statementLines(st, doneNames) {
+  const done = new Set(doneNames || []);
+  const n = (v) => Number(v) || 0;
+  const out = st.matches.filter((m) => st.picked.has(m.line) && done.has(m.orderName))
+    .map((m) => ({ orderId: m.orderId, collected: n(m.collected), fees: n(m.shippingFee) + n(m.codFee) + n(m.returnFee) }));
+  for (const m of st.matches) {
+    if (st.picked.has(m.line) || !n(m.returnFee)) continue;
+    out.push({ orderId: m.orderId || `line:${m.orderName || m.line}`, collected: 0, fees: n(m.returnFee) });
+  }
+  return out;
 }
 
 // ---------------- Excel reports ----------------
