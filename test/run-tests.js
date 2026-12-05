@@ -901,6 +901,16 @@ const rawOrder = (over = {}) => ({
   await require('./accounting-tests')(test);
   await require('./books-tests')(test);
 
+  // ---- The independent review's findings (test/review-findings-tests.js, kept as written; run as-is) ----
+  console.log('\nReview findings:');
+  await test('review: every finding in test/review-findings-tests.js passes', () => {
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'review-findings-tests.js')], { encoding: 'utf8', timeout: 300000 });
+    const m = /(\d+) passed, (\d+) failed/.exec(r.stdout || '');
+    assert.ok(m, `no summary line:\n${(r.stdout || '').slice(-2000)}\n${(r.stderr || '').slice(-2000)}`);
+    assert.strictEqual(r.status, 0, `${m[2]} review finding(s) failed:\n${(r.stdout || '').slice(-3000)}`);
+    assert.ok(Number(m[1]) >= 14, `only ${m[1]} review tests ran`);
+  });
+
   // ---- Database (supabase/migrations on an in-memory Postgres via PGlite; never a real project) ----
   console.log('\nDatabase (PGlite):');
   let db = null;
