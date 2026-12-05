@@ -431,6 +431,26 @@ class Books {
     return (await this.acct.client.rest('GET', `journal_entries?select=id,status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=match.${encodeURIComponent(R.keyFamilyRegex(base))}`)) || [];
   }
 
+  /**
+   * Debit − credit of an account key in entries dated on or before `day` whose reversal is dated
+   * after it: the balance up to `day` still holds them though they no longer count.
+   */
+  async reversedAfter(key, day) {
+    const c = this.acct.client;
+    const org = this.org();
+    const late = (await c.selectAll('journal_entries', `org_id=eq.${org}&source_type=eq.reversal&entry_date=gt.${day}`)).map((e) => e.reverses_entry_id).filter(Boolean);
+    if (!late.length) return ZERO;
+    const [map] = await c.selectAll('account_mappings', `org_id=eq.${org}&key=eq.${encodeURIComponent(key)}`);
+    if (!map) return ZERO;
+    let b = ZERO;
+    for (let i = 0; i < late.length; i += CHUNK) {
+      const orig = (await c.selectAll('journal_entries', `org_id=eq.${org}&entry_date=lte.${day}&id=in.(${late.slice(i, i + CHUNK).join(',')})`)).map((e) => e.id);
+      if (!orig.length) continue;
+      for (const l of await c.selectAll('journal_lines', `org_id=eq.${org}&account_id=eq.${map.account_id}&entry_id=in.(${orig.join(',')})`)) b = b.plus(l.debit).minus(l.credit);
+    }
+    return b;
+  }
+
   /** Debit − credit of an account key in entries still waiting in this device's queue, up to `day`. */
   queuedBalance(key, day) {
     let b = ZERO;
@@ -509,7 +529,8 @@ class Books {
       case 'stockCount': {
         // Against the books after any earlier count that day, queued ones included; numbered (F11).
         const [bal, used] = await Promise.all([this.balances(day), this.keysWithBase(R.KEY.stockCount(day))]);
-        const book = (bal.byKey.inventory || ZERO).plus(this.queuedBalance('inventory', day));
+        // A count reversed on a later day is still inside the balance up to `day`; leave it out (N7).
+        const book = (bal.byKey.inventory || ZERO).plus(this.queuedBalance('inventory', day)).minus(await this.reversedAfter('inventory', day));
         draft = R.stockCountDraft({ day, counted: money(p.counted || 0).toString(), bookBalance: book.toString(), n: used.length + 1 });
         if (!draft) return { same: true };
         break;

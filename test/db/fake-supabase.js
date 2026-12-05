@@ -93,6 +93,19 @@ async function startFakeSupabase() {
         where.push(`${ident(k)}::text ~ $${params.length}`);
         continue;
       }
+      const cmp = /^(gt|gte|lt|lte)\.([\s\S]*)$/.exec(v);
+      if (cmp) {
+        // PostgREST: compared in the column's own type (dates, numbers).
+        params.push(cmp[2]);
+        where.push(`${ident(k)} ${{ gt: '>', gte: '>=', lt: '<', lte: '<=' }[cmp[1]]} $${params.length}`);
+        continue;
+      }
+      const inList = /^in\.\(([\s\S]*)\)$/.exec(v);
+      if (inList) {
+        params.push(inList[1] ? inList[1].split(',') : []);
+        where.push(`${ident(k)}::text = any($${params.length}::text[])`);
+        continue;
+      }
       const m = /^eq\.([\s\S]*)$/.exec(v);
       if (!m) throw new Error(`unsupported filter ${k}=${v}`);
       params.push(m[1]);

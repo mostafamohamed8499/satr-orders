@@ -449,7 +449,8 @@ module.exports = async function booksTests(test) {
 
     await test('books e2e: F11 — a recount the same day posts only the new difference (#2); queued counts count too', async () => {
       const day = '2026-11-09';
-      const inv = async () => ((await books.balances(day)).byKey.inventory || money(0)).plus(books.queuedBalance('inventory', day));
+      // The books for that day as corrected since: entries reversed on a later day left out (N7).
+      const inv = async () => ((await books.balances(day)).byKey.inventory || money(0)).plus(books.queuedBalance('inventory', day)).minus(await books.reversedAfter('inventory', day));
       const start = await inv();
       await books.action('stockCount', { day, counted: start.minus(100).toString() });
       await books.action('stockCount', { day, counted: start.minus(200).toString() });
