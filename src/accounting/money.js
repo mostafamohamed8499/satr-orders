@@ -1,6 +1,6 @@
 /* Money: exact amounts with 4 decimal places, like numeric(19,4) in the database.
  * Stored as a BigInt count of ten-thousandths, so there is no floating-point error.
- * Ported from Footed (packages/core/src/money.ts, which used decimal.js); rounding is half-up. */
+ * Rounding is half-up. */
 'use strict';
 
 const SCALE = 4;

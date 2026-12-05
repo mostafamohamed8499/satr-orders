@@ -1,4 +1,4 @@
-/* Satr's Supabase project (the one called footed-prod in the dashboard). The project URL and the
+/* Satr's Supabase project (ref jxuvjkqhlcxdzcjaufmy). The project URL and the
  * publishable (anon) key are public by design: they only let a client talk to the API, and the
  * database's RLS limits a signed-in user to their own shop. They are the app's defaults, so the
  * login screen only asks for email and password.

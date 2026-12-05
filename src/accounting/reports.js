@@ -1,5 +1,4 @@
-/* Trial balance and financial statements, pure. Ported from Footed
- * (packages/core/src/trial-balance.ts and statements.ts). The database has the same reports
+/* Trial balance and financial statements, pure. The database has the same reports
  * (report_trial_balance, report_account_activity); these cross-check them and build the
  * statements from their rows. Amounts are Money; rows from the database are decimal strings. */
 'use strict';

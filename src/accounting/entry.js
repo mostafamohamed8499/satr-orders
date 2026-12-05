@@ -1,7 +1,6 @@
 /* Journal entries: validation before posting, and the arguments post_journal_entry expects.
- * Ported from Footed (packages/core/src/entry.ts, accounts.ts, reverse.ts). Mirrors the checks in
- * private.resolve_lines / private.assert_balanced so mistakes are caught before a round trip
- * (or before an entry is queued offline). The database stays the final authority. */
+ * Mirrors the checks in private.resolve_lines / private.assert_balanced so mistakes are caught
+ * before a round trip (or before an entry is queued offline). The database stays the final authority. */
 'use strict';
 const { money, ZERO } = require('./money');
 

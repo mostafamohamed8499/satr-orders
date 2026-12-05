@@ -248,7 +248,6 @@
   }
 
   // ─── Courier statement (Excel / CSV) ───────────────────────────────────────
-  // Column detection and amount parsing follow Footed's connectors/couriers/statement.ts.
 
   /** RFC 4180-ish CSV: quotes, BOM, CRLF; delimiter guessed from the header (, ; or tab). */
   function parseCsv(text) {

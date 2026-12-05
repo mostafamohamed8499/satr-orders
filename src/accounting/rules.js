@@ -523,7 +523,7 @@ function planMetaSpend(days, { currency, booksStart, today, closedThrough = '', 
   return out;
 }
 
-// Ads Manager export columns (ported from Footed's connectors/meta/spend.ts).
+// Ads Manager export columns.
 const normH = (h) => String(h || '').trim().toLowerCase().replace(/\s+/g, ' ');
 const META_DAY = ['day', 'date', 'reporting starts', 'اليوم', 'التاريخ', 'بداية التقارير', 'بدء إعداد التقارير'];
 const isSpend = (h) => /^(amount spent|spend|المبلغ الذي تم إنفاقه|المبلغ المنفق|المبلغ المُنفق)/.test(normH(h));
