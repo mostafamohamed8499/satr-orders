@@ -259,6 +259,18 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(O.codAmount({ ...order, tags: ['deposit-600'] }), 670);
     assert.strictEqual(O.codAmount({ ...order, financialStatus: 'PAID' }), 0);
   });
+  await test('COD uses what is still unpaid in Shopify: partly paid or partly refunded orders are not charged in full', () => {
+    const o = { ...order, total: 470, tags: [] };
+    assert.strictEqual(O.codAmount({ ...o, financialStatus: 'PARTIALLY_PAID', outstanding: 300 }), 300);
+    assert.strictEqual(O.codAmount({ ...o, financialStatus: 'PARTIALLY_PAID', outstanding: 300, tags: ['deposit-100'] }), 200);
+    assert.strictEqual(O.codAmount({ ...o, financialStatus: 'PARTIALLY_REFUNDED', outstanding: 0 }), 0, 'paid online, part refunded');
+    assert.strictEqual(O.codAmount({ ...o, financialStatus: 'PENDING', outstanding: 470, tags: ['deposit-200'] }), 270);
+    assert.strictEqual(O.codAmount({ ...o, financialStatus: 'PENDING', tags: ['deposit-200'] }), 270, 'no outstanding field: total − deposit');
+    const raw = rawOrder();
+    assert.strictEqual(normalizeOrder({ ...raw, totalOutstandingSet: { shopMoney: { amount: '300.00' } } }).outstanding, 300);
+    assert.strictEqual(normalizeOrder(raw).outstanding, null);
+    assert.ok(require('../src/main/shopify').ORDER_FIELDS.includes('totalOutstandingSet'));
+  });
   await test('phones: local 01… and international 201…', () => {
     assert.strictEqual(O.localPhone('+20 100 123 4567'), '01001234567');
     assert.strictEqual(O.localPhone('٠١٠٠١٢٣٤٥٦٧'), '01001234567');

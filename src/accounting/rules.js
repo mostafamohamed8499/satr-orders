@@ -127,6 +127,8 @@ function orderFacts(o, { costOf = () => null, defaultWallet = 'vodafone_cash' } 
     wallet,
     // A cash-on-delivery order marked paid after collection is not prepaid: Black Horse has the money.
     paid: o.financialStatus === 'PAID' && !(o.gateways || []).some(isCodGateway),
+    // Partly paid or (partly) refunded online: the money moved outside the rules below.
+    partial: ['PARTIALLY_PAID', 'PARTIALLY_REFUNDED', 'REFUNDED'].includes(o.financialStatus),
     paidDay: cairoDay(o.paidAt),
     gateways: o.gateways || [],
     cost: missingCost.length ? null : sum(costLines.map((c) => c.amount)),
@@ -218,6 +220,12 @@ function planOrder(o, ledger = emptyState(), ctx) {
   if (pre && endDay && endDay < start) return { entries, reviews, facts: f };
   if (pre && (f.deposit.gt(0) || f.paid) && !st.keys.has(KEY.openingDeposit(f.id))) {
     reviews.push(review(rk('opening'), 'عربون قبل بداية الدفاتر ومش متسجّل في الأرصدة الافتتاحية', { order: f.name, orderId: f.id }));
+    return { entries, reviews, facts: f };
+  }
+
+  // س1ب — partly paid / refunded online with no recorded full payment: nothing automatic.
+  if (f.partial && !st.keys.has(KEY.paid(f.id))) {
+    reviews.push(review(rk('partial'), 'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّليه بإيدك', { order: f.name, orderId: f.id }));
     return { entries, reviews, facts: f };
   }
 

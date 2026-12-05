@@ -11,6 +11,7 @@ const ORDER_FIELDS = `
   displayFinancialStatus displayFulfillmentStatus
   tags note phone email sourceName
   currentTotalPriceSet { shopMoney { amount currencyCode } }
+  totalOutstandingSet { shopMoney { amount } }
   totalShippingPriceSet { shopMoney { amount } }
   shippingAddress { name firstName lastName phone address1 address2 city province provinceCode countryCodeV2 }
   billingAddress { name phone address1 address2 city province provinceCode }
@@ -62,6 +63,8 @@ function normalizeOrder(n) {
     email: n.email || '',
     total: parseFloat(n.currentTotalPriceSet?.shopMoney?.amount || 0),
     currency: n.currentTotalPriceSet?.shopMoney?.currencyCode || 'EGP',
+    // What Shopify still has unpaid (partly paid or refunded online orders); null on old cached orders.
+    outstanding: n.totalOutstandingSet?.shopMoney?.amount != null ? parseFloat(n.totalOutstandingSet.shopMoney.amount) : null,
     shipping: parseFloat(n.totalShippingPriceSet?.shopMoney?.amount || 0),
     customerName: sa.name || [sa.firstName, sa.lastName].filter(Boolean).join(' '),
     phone: sa.phone || n.phone || n.billingAddress?.phone || '',

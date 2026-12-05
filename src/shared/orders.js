@@ -52,10 +52,15 @@
   const pieceCount = (o) => (o.items || []).reduce((s, i) => s + num(i.quantity), 0);
   const expectedDeposit = (o, perPiece) => num(perPiece) * pieceCount(o);
 
-  /** Amount the courier collects: total minus deposit (0 if the order was paid in full online). */
+  /**
+   * Amount the courier collects: what Shopify still has unpaid minus the deposit (0 if paid in full
+   * online). Uses Shopify's outstanding amount, so a partly paid or partly refunded online order is
+   * not charged the whole total again; orders cached before that field existed fall back to the total.
+   */
   function codAmount(o) {
     if (isFullyPaid(o)) return 0;
-    return Math.max(0, round2(num(o.total) - depositAmount(o)));
+    const unpaid = o.outstanding != null && Number.isFinite(Number(o.outstanding)) ? num(o.outstanding) : num(o.total);
+    return Math.max(0, round2(unpaid - depositAmount(o)));
   }
 
   /**

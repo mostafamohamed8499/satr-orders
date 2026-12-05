@@ -283,6 +283,22 @@ module.exports = async function rulesTests(test) {
     assert.strictEqual(new MiniLedger().sync(depositOrder({ tags: [], cancelledAt: '2027-01-09T10:00:00Z' }), ctx()).entries.length, 0);
   });
 
+  await test('س1ب: partly paid / partly refunded / refunded with no recorded payment → no entry at all, review', () => {
+    for (const status of ['PARTIALLY_PAID', 'PARTIALLY_REFUNDED', 'REFUNDED']) {
+      const L = new MiniLedger();
+      const p = L.sync(depositOrder({ financialStatus: status, gateways: ['InstaPay'], tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx());
+      assert.deepStrictEqual(p.entries, [], status);
+      assert.ok(p.reviews.some((r) => /مدفوع جزء أونلاين/.test(r.reason)), status);
+    }
+    // Paid in full and recorded, then partly refunded: the delivery still posts (nothing left to collect).
+    const P = new MiniLedger();
+    const paid = (over) => depositOrder({ tags: [], financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T10:00:00Z', ...over });
+    P.sync(paid(), ctx());
+    const d = P.sync(paid({ financialStatus: 'PARTIALLY_REFUNDED', tags: ['shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx());
+    assert.ok(d.entries.some((e) => e.sourceType === 'order_delivered'));
+    eq(P.bal('courier_receivable'), 0);
+  });
+
   await test('س7: «رجّعت العربون» after the deposit was forfeited: reverse the forfeit, then refund', () => {
     const L = new MiniLedger();
     L.sync(depositOrder(), ctx());

@@ -777,6 +777,7 @@
     'العربون أكبر من إجمالي الأوردر ({total})': 'The deposit is more than the order total ({total})',
     'شيل تاج العربون القديم': 'Removing the old deposit tag',
     'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض': 'The deposit went down after the order was recorded as delivered or refused',
+    'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّليه بإيدك': 'The order was partly paid online or partly refunded: enter it by hand',
     'العربون قلّ عن العربون الافتتاحي': 'The deposit went below the opening deposit',
     'حدّدي تاريخ بداية الدفاتر الأول': 'Set the books start date first',
     'تذكير: الأرصدة الافتتاحية لسه ما اتسجّلتش، ولحد ما تتسجّل مفيش أي قيد بيتسجّل.': 'Reminder: the opening balances aren’t entered yet, and until they are, nothing gets posted.',
