@@ -291,7 +291,12 @@ class Books {
       }
     }
     // A reversal still waiting in the queue already takes its entry out of the order's state.
-    for (const i of this.acct.queue.items) if (i.op === 'reverse' && entries.has(i.args.p_entry_id)) entries.get(i.args.p_entry_id).status = 'reversed';
+    for (const i of this.acct.queue.items) {
+      if (i.op !== 'reverse' || !entries.has(i.args.p_entry_id)) continue;
+      const e = entries.get(i.args.p_entry_id);
+      e.status = 'reversed';
+      if (i.args.p_recompute) e.recompute = true;
+    }
     const known = new Set([...entries.values()].map((e) => e.idempotency_key).filter(Boolean));
     const queued = this.acct.queuedEntries().filter((e) => !known.has(e.idempotency_key));
     return [...entries.values(), ...queued];
@@ -588,9 +593,17 @@ class Books {
         return this.refund(p.orderId, p.wallet, day);
       case 'exchange':
         return this.exchange(p.orderId, p.toOrder, day);
-      case 'manual':
-        draft = { entryDate: day, description: String(p.note || ''), sourceType: 'manual', idempotencyKey: key, lines: (p.lines || []).map((l) => ({ account: { id: l.accountId }, debit: l.debit || '0', credit: l.credit || '0' })) };
+      case 'manual': {
+        // «رقم الأوردر» (optional): every line carries the order, so the sync sees what was posted by hand (§4).
+        let orderRef = null;
+        if (String(p.order || '').trim()) {
+          const o = this.findOrder(p.order);
+          if (!o) throw new Error(t('الأوردر مش موجود'));
+          orderRef = String(o.legacyId);
+        }
+        draft = { entryDate: day, description: String(p.note || ''), sourceType: 'manual', idempotencyKey: key, lines: (p.lines || []).map((l) => ({ account: { id: l.accountId }, debit: l.debit || '0', credit: l.credit || '0', ...(orderRef ? { orderRef } : {}) })) };
         break;
+      }
       default:
         throw new Error(t('إجراء مش معروف'));
     }
@@ -817,7 +830,7 @@ class Books {
       if (!ORDER_AUTO_TYPES.has(e.source_type) || !e.source_ref) throw new Error(t('القيد ده مش قيد أوردر أوتوماتيك'));
       await this.markManual(String(e.source_ref), true);
     } else if (mode !== 'recompute') throw new Error(t('إجراء مش معروف'));
-    return this.acct.reverseEntry(entryId, this.today(), String(reason || '').trim() || null, t('عكس قيد'));
+    return this.acct.reverseEntry(entryId, this.today(), String(reason || '').trim() || null, t('عكس قيد'), mode === 'recompute');
   }
 
   /** Set or clear satr.manual_posting on a Shopify order (Shopify first), then re-read it. */

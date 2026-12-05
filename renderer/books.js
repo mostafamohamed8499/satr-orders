@@ -500,6 +500,7 @@ async function bkManual(btn, accounts) {
   const v = await askModal({
     title: t('قيد يدوي'),
     html: `<div class="row2">${field('التاريخ', dateInput('mDay'))}${field('البيان', '<input id="mDesc" autocomplete="off" />')}</div>
+      <div class="row2">${field('رقم الأوردر (لو القيد بتاع أوردر)', '<input id="mOrder" autocomplete="off" inputmode="numeric" placeholder="#1146" />')}</div>
       <div id="mLines">${line()}${line()}</div><button type="button" class="ghost small" id="mAddLine">${esc(t('سطر كمان'))}</button>`,
     read: (b) => {
       const lines = $$('.bk-mline', b).map((r) => {
@@ -509,7 +510,7 @@ async function bkManual(btn, accounts) {
       const dr = lines.reduce((s, l) => s + Number(l.debit), 0);
       const cr = lines.reduce((s, l) => s + Number(l.credit), 0);
       if (lines.length < 2 || Math.abs(dr - cr) > 0.0001) throw new Error('القيد مش متوازن');
-      return { day: readDay(b, 'mDay'), note: $('#mDesc', b).value.trim(), lines };
+      return { day: readDay(b, 'mDay'), note: $('#mDesc', b).value.trim(), order: latin($('#mOrder', b).value).trim(), lines };
     },
     onOpen: (b) => { $('#mAddLine', b).onclick = () => $('#mLines', b).insertAdjacentHTML('beforeend', line()); },
   });

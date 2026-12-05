@@ -125,7 +125,7 @@ const reversalReason = (desc) => {
  *   { op: 'mapping', key, code }                  a posting key pointing at another account
  *   { op: 'opening', id, date, lines }            post_opening_balances (difference line dropped)
  *   { op: 'post', id, entry, lines }              post_journal_entry, with an idempotency key
- *   { op: 'reverse', id, reversesId, date, reason }
+ *   { op: 'reverse', id, reversesId, date, reason, recompute }
  *   { op: 'close', month }                        close_period, oldest first
  *   { op: 'partner', row, capitalCode, drawingsCode }   link_partner to the restored accounts
  *   { op: 'supplier', row, accountCode }          link_supplier
@@ -185,7 +185,7 @@ function buildRestorePlan(b, target) {
   for (const e of b.journal_entries) {
     const ls = (linesByEntry.get(e.id) || []).sort((x, y) => x.line_no - y.line_no);
     if (e.source_type === 'reversal') {
-      steps.push({ op: 'reverse', id: e.id, reversesId: e.reverses_entry_id, date: e.entry_date, reason: reversalReason(e.description) });
+      steps.push({ op: 'reverse', id: e.id, reversesId: e.reverses_entry_id, date: e.entry_date, reason: reversalReason(e.description), recompute: /:recompute$/.test(e.idempotency_key || '') });
     } else if (e.source_type === 'opening_balance') {
       steps.push({ op: 'opening', id: e.id, date: e.entry_date, lines: ls.filter((l) => codeById.get(l.account_id) !== openingCode).map(lineOut) });
     } else {

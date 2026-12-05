@@ -25,11 +25,12 @@ class MiniLedger {
     if (draft.idempotencyKey) this.byKey.set(draft.idempotencyKey, id);
     return id;
   }
-  reverse(id) {
+  /** recompute: «اعكس وأعد الحساب» — the reversal carries 'reversal:<id>:recompute' (migration 011). */
+  reverse(id, recompute = false) {
     const e = this.entries.find((x) => x.id === id);
     if (e.status === 'reversed') throw new Error('already reversed');
     e.status = 'reversed';
-    const r = { id: `e${this.entries.length + 1}`, idempotency_key: null, source_type: 'reversal', status: 'posted', lines: E.mirrorLines(e.lines) };
+    const r = { id: `e${this.entries.length + 1}`, idempotency_key: recompute ? `reversal:${id}:recompute` : null, source_type: 'reversal', status: 'posted', lines: E.mirrorLines(e.lines) };
     this.entries.push(r);
     return r.id;
   }
@@ -628,18 +629,18 @@ module.exports = async function rulesTests(test) {
     L.sync(deliveredO(), ctx({ today: '2027-01-12' }));
     const key = (k) => L.entries.find((e) => e.idempotency_key === k);
     // The delivery is reversed: the next sync posts it again, from the order as it is now (a discount was added).
-    L.reverse(key('order:1001:delivered').id);
+    L.reverse(key('order:1001:delivered').id, true);
     let p = L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-13' }));
     assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:delivered#2']);
     assert.deepStrictEqual(lineSet(p.entries[0]), ['Cr sales_revenue 1200', 'Cr shipping_income 70', 'Dr courier_receivable 770', 'Dr customer_deposits 400', 'Dr sales_discounts 100']);
     eq(L.credit('customer_deposits', '1001'), 0);
     assert.strictEqual(L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-13' })).entries.length, 0, 'once only');
     // Reversed again → #3.
-    L.reverse(key('order:1001:delivered#2').id);
+    L.reverse(key('order:1001:delivered#2').id, true);
     assert.deepStrictEqual(L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-14' })).entries.map((e) => e.idempotencyKey), ['order:1001:delivered#3']);
     // The cost (wrong cost): reposted with the cost known now.
     COST.set('v600', '260');
-    L.reverse(key('order:1001:cogs').id);
+    L.reverse(key('order:1001:cogs').id, true);
     p = L.sync(deliveredO({ total: 1170 }), ctx({ today: '2027-01-14' }));
     assert.deepStrictEqual(p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), [['order:1001:cogs#2', ['Cr inventory 520', 'Dr cogs 520']]]);
     COST.set('v600', '250');
@@ -648,29 +649,42 @@ module.exports = async function rulesTests(test) {
     const L2 = new MiniLedger();
     L2.sync(depositOrder(), ctx());
     L2.sync(deliveredO(), ctx({ today: '2027-01-12' }));
-    L2.reverse(L2.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    L2.reverse(L2.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id, true);
     assert.deepStrictEqual(L2.sync(depositOrder({ tags: ['deposit-400', 'shipped'] }), ctx({ today: '2027-01-13' })).entries, []);
     // A full payment and a forfeit.
     const L3 = new MiniLedger();
     const paidO = { id: 'gid://shopify/Order/1002', legacyId: '1002', name: '#1002', createdAt: '2027-01-08T10:00:00Z', total: 900, shipping: 70, financialStatus: 'PAID', gateways: ['InstaPay'], paidAt: '2027-01-08T11:00:00Z', items: [{ title: 'x', variantId: 'v830', price: 830, quantity: 1 }], tags: [], manualPosting: false };
     L3.sync(paidO, ctx());
-    L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1002:paid').id);
+    L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1002:paid').id, true);
     assert.deepStrictEqual(L3.sync(paidO, ctx()).entries.map((e) => e.idempotencyKey), ['order:1002:paid#2']);
     eq(L3.credit('customer_deposits', '1002'), 900);
     const L4 = new MiniLedger();
     const refused = depositOrder({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-09T10:00:00Z' });
     L4.sync(depositOrder(), ctx());
     L4.sync(refused, ctx());
-    L4.reverse(L4.entries.find((e) => e.idempotency_key === 'order:1001:forfeit').id);
+    L4.reverse(L4.entries.find((e) => e.idempotency_key === 'order:1001:forfeit').id, true);
     assert.deepStrictEqual(L4.sync(refused, ctx()).entries.map((e) => e.idempotencyKey), ['order:1001:forfeit#2']);
     eq(L4.credit('forfeited_deposits'), 400);
     // A reversal in a closed month: «محتاج مراجعة», no entry.
     const L5 = new MiniLedger();
     L5.sync(depositOrder(), ctx());
     L5.sync(deliveredO(), ctx({ today: '2027-01-12' }));
-    L5.reverse(L5.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    L5.reverse(L5.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id, true);
     p = L5.sync(deliveredO(), ctx({ today: '2027-02-03', closedThrough: '2027-01-31' }));
     assert.deepStrictEqual([p.entries.length, p.reviews.map((r) => r.reason)], [0, ['الشهر مقفول']]);
+    // A reversal NOT marked «أعد الحساب» (N3): never posted again; «محتاج مراجعة» until a manual entry carries the order.
+    const L7 = new MiniLedger();
+    L7.sync(depositOrder(), ctx());
+    L7.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    L7.reverse(L7.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    p = L7.sync(deliveredO(), ctx({ today: '2027-01-13' }));
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], ['order:1001:reversed']]);
+    L7.post({ entryDate: '2027-01-13', description: 'تسليم #1001', sourceType: 'manual', idempotencyKey: 'app:m1',
+      lines: [{ account: { key: 'customer_deposits' }, debit: '400', credit: '0', orderRef: '1001' }, { account: { key: 'courier_receivable' }, debit: '870', credit: '0', orderRef: '1001' },
+        { account: { key: 'sales_revenue' }, debit: '0', credit: '1200', orderRef: '1001' }, { account: { key: 'shipping_income' }, debit: '0', credit: '70', orderRef: '1001' }] });
+    p = L7.sync(deliveredO(), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual([p.entries, p.reviews], [[], []]);
+    eq(L7.credit('sales_revenue'), 1200);
   });
 
   await test('§4 «اعكس وهسجّله بإيدي»: an order marked satr.manual_posting gets no entry and no review until the mark is removed', () => {
@@ -686,14 +700,15 @@ module.exports = async function rulesTests(test) {
     }
     // A new order marked manual from the start: not even its deposit.
     assert.deepStrictEqual(R.planOrder(depositOrder({ legacyId: '1009', manualPosting: true }), R.emptyState(), ctx()).entries, []);
-    // Mark removed: back to the books.
+    // Mark removed: the delivery reversed «هسجّله بإيدي» is NOT posted again (N3); it waits in review
+    // for the manual entry with the order number.
     const p = L.sync(deliveredO(), ctx({ today: '2027-01-14' }));
-    assert.deepStrictEqual(p.entries.map((e) => e.idempotencyKey), ['order:1001:delivered#2']);
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], ['order:1001:reversed']]);
     // The mark never read from Shopify (undefined): a reversed event is not posted again blind (N9).
     const L6 = new MiniLedger();
     L6.sync(depositOrder(), ctx());
     L6.sync(deliveredO(), ctx({ today: '2027-01-12' }));
-    L6.reverse(L6.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id);
+    L6.reverse(L6.entries.find((e) => e.idempotency_key === 'order:1001:delivered').id, true);
     const u = L6.sync(deliveredO({ manualPosting: undefined }), ctx({ today: '2027-01-14' }));
     assert.deepStrictEqual([u.entries, u.reviews.map((r) => r.key)], [[], ['order:1001:repost_unconfirmed']]);
     // Shopify gives the mark as a boolean metafield.

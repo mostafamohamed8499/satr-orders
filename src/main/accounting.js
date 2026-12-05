@@ -222,8 +222,9 @@ class Accounting extends EventEmitter {
     return this.queue.add('post', core.toPostJournalEntryArgs(this.orgId(), v.entry), label || v.entry.description);
   }
 
-  enqueueReverse(entryId, date, reason, label = '') {
-    return this.queue.add('reverse', { p_entry_id: entryId, p_date: date || null, p_reason: reason || null }, label);
+  /** recompute: «اعكس وأعد الحساب» — only such a reversal lets the sync post the event again (§4). */
+  enqueueReverse(entryId, date, reason, label = '', recompute = false) {
+    return this.queue.add('reverse', { p_entry_id: entryId, p_date: date || null, p_reason: reason || null, p_recompute: !!recompute }, label);
   }
 
   /** Posts still waiting in the queue, shaped like order_ledger rows' entries (for planning). */
@@ -238,8 +239,8 @@ class Accounting extends EventEmitter {
     }));
   }
 
-  async reverseEntry(entryId, date, reason, label = '') {
-    const item = this.queue.add('reverse', { p_entry_id: entryId, p_date: date || null, p_reason: reason || null }, label);
+  async reverseEntry(entryId, date, reason, label = '', recompute = false) {
+    const item = this.enqueueReverse(entryId, date, reason, label, recompute);
     return this.sendQueued(item.id);
   }
 
@@ -395,7 +396,7 @@ class Accounting extends EventEmitter {
           done.set(s.id, await c.rpc('post_opening_balances', { p_org: org, p_date: s.date, p_lines: lines(s.lines) }));
         } else if (s.op === 'reverse') {
           if (done.has(s.id)) continue;
-          done.set(s.id, await c.rpc('reverse_journal_entry', { p_entry_id: done.get(s.reversesId), p_date: s.date, p_reason: s.reason }));
+          done.set(s.id, await c.rpc('reverse_journal_entry', { p_entry_id: done.get(s.reversesId), p_date: s.date, p_reason: s.reason, p_recompute: !!s.recompute }));
         } else if (s.op === 'close') {
           const end = new Date(Date.UTC(+s.month.slice(0, 4), +s.month.slice(5, 7), 0)).toISOString().slice(0, 10);
           if (end > closedThrough) await c.rpc('close_period', { p_org: org, p_month: s.month });

@@ -228,8 +228,12 @@ function moneyTimes(price, qty) {
  * depositWallets: wallet → { net, last }: what live deposit entries (س1) put in each wallet for
  *   the order, and when it last received one — a lowered deposit is taken back from there (F3).
  * delivered: { sales, shipping, discount } as posted at delivery, to notice later changes.
+ * recompute: ids of reversed entries whose reversal was «اعكس وأعد الحساب» (its key is
+ *   'reversal:<id>:recompute'): only those events are posted again (#2, #3…) (§4, N3).
+ * manualPosted: a live manual entry («قيد يدوي» with the order number) carries this order.
  */
-const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, cleared: ZERO, depositCount: 0, delivered: null, entries: new Map() });
+const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, cleared: ZERO, depositCount: 0, delivered: null, entries: new Map(), recompute: new Set(), manualPosted: false });
+const RECOMPUTE_KEY = /^reversal:(.+):recompute$/;
 
 /** Entries that close an order's deposits (delivery, forfeit, refund): what they took out counts in st.cleared. */
 const CLEARING_TYPES = new Set(['order_delivered', 'order_forfeit', 'order_refund']);
@@ -265,6 +269,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
     keys: new Set(ledger.keys),
     slots: new Map([...(ledger.slots || new Map())].map(([k, v]) => [k, { ...v }])),
     depositWallets: new Map([...(ledger.depositWallets || new Map())].map(([k, v]) => [k, { ...v }])),
+    recompute: ledger.recompute || new Set(),
   };
   const entries = [];
   const reviews = [];
@@ -275,6 +280,20 @@ function planOrder(o, ledger = emptyState(), ctx) {
   const rk = (what) => `order:${f.id}:${what}`;
   const isClosed = (day) => !!closed && day <= closed;
   const push = (draft) => {
+    // An event whose entry was reversed is posted again only when that reversal was «اعكس وأعد
+    // الحساب». Any other reversal («اعكس وهسجّله بإيدي») stays as posted by hand, even after the
+    // «قيوده يدوي» mark is removed; with no manual entry carrying the order it goes to review (N3).
+    const base = keyBase(draft.idempotencyKey);
+    if (base !== draft.idempotencyKey) {
+      const slot = st.slots.get(base);
+      const prev = slot && st.entries.get(revKey(base, slot.count));
+      if (!prev || !st.recompute.has(String(prev.id))) {
+        if (!st.manualPosted && !reviews.some((r) => r.key === rk('reversed'))) {
+          reviews.push(review(rk('reversed'), 'قيد الأوردر ده اتعكس ومتعادش: سجّله بإيدك وحط رقم الأوردر في القيد', { order: f.name, orderId: f.id }));
+        }
+        return false;
+      }
+    }
     // Posting an event again after its entry was reversed (#2, #3…) needs the order's satr.manual_posting
     // as read from Shopify: if it was marked «قيوده يدوي» on another device, the entry was made by hand (N9).
     if (!f.manualKnown && keyBase(draft.idempotencyKey) !== draft.idempotencyKey) {
@@ -862,7 +881,11 @@ function orderStates(entries) {
     const refs = new Set((e.lines || []).map((l) => l.order_ref).filter(Boolean));
     for (const ref of refs) {
       const st = get(String(ref));
-      if (e.idempotency_key) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); addSlot(st, e.idempotency_key, e.status); }
+      const marked = e.source_type === 'reversal' && RECOMPUTE_KEY.exec(e.idempotency_key || '');
+      if (marked) st.recompute.add(marked[1]);
+      if (e.recompute) st.recompute.add(String(e.id));
+      if (e.source_type === 'manual' && e.status !== 'reversed') st.manualPosted = true;
+      if (e.idempotency_key && !marked) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); addSlot(st, e.idempotency_key, e.status); }
       if (e.source_type === 'order_deposit') st.depositCount++;
       let sales = ZERO; let ship = ZERO; let disc = ZERO;
       for (const l of e.lines) {

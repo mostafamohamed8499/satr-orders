@@ -338,11 +338,24 @@ module.exports = async function booksTests(test) {
       assert.strictEqual((await b5.postOrders()).queued, 0, 'nothing automatic for a manual order');
       assert.ok(!(await k()).includes('order:1030:cogs#2'));
       assert.ok(!b5.listReviews().some((r) => String(r.orderId) === '1030'), 'and nothing in «محتاج مراجعة»');
-      // Mark removed from the order drawer: back to the books.
+      // Mark removed from the order drawer: the cost reversed «هسجّله بإيدي» is NOT posted again (N3);
+      // it waits in «محتاج مراجعة» until a manual entry carries the order number.
       await b5.markManual('1030', false);
       assert.deepStrictEqual(calls.slice(2), [['set', 'gid://shopify/Order/1030', { manual_posting: 'false' }], ['refresh', 'gid://shopify/Order/1030']]);
       await b5.postOrders();
-      assert.ok((await k()).includes('order:1030:cogs#2'));
+      assert.ok(!(await k()).includes('order:1030:cogs#2'));
+      assert.deepStrictEqual(b5.listReviews().filter((r) => String(r.orderId) === '1030').map((r) => r.key), ['order:1030:reversed']);
+      const maps = await acct.client.selectAll('account_mappings', `org_id=eq.${acct.orgId()}&key=in.(cogs,inventory)`);
+      const acc = (key) => maps.find((m) => m.key === key).account_id;
+      const manual = (order) => b5.action('manual', { note: 'تكلفة #1030 يدوي', order, lines: [{ accountId: acc('cogs'), debit: '250' }, { accountId: acc('inventory'), credit: '250' }] });
+      await assert.rejects(() => manual('#99999'), /الأوردر مش موجود/);
+      await manual('#1030');
+      const m = (await entries()).find((e) => e.source_type === 'manual' && /1030/.test(e.description));
+      assert.ok(m, 'the manual entry is posted');
+      assert.deepStrictEqual((await b5.ledgerEntries(['1030'])).filter((e) => e.source_type === 'manual').map((e) => e.lines.map((l) => l.order_ref)), [['1030', '1030']]);
+      await b5.postOrders();
+      assert.ok(!(await k()).includes('order:1030:cogs#2'));
+      assert.ok(!b5.listReviews().some((r) => String(r.orderId) === '1030'), 'the manual entry with the order clears the review');
       // Only automatic order entries can be marked manual; Shopify failing = nothing reversed.
       const rent = (await entries()).find((e) => /^recurring:/.test(e.idempotency_key || '') && e.status === 'posted');
       await assert.rejects(() => b5.reverse(rent.id, 'x', 'manual'), /مش قيد أوردر أوتوماتيك/);
