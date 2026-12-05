@@ -315,7 +315,12 @@ function planOrder(o, ledger = emptyState(), ctx) {
 
   // س1 — deposit added, raised or corrected: tag − deposits recorded in the books, keyed by sequence.
   const diff = f.deposit.minus(st.credited);
-  if (!f.paid && !live(KEY.paid) && !diff.isZero() && !(diff.lt(0) && st.moved.gt(0))) {
+  // The new order of an exchange (a deposit moved in, س4): no tag = nothing to post; a tag below
+  // what is held → review, and the delivery waits for the tag to be corrected (F5).
+  const movedNoTag = diff.lt(0) && st.moved.gt(0) && f.deposit.isZero();
+  if (!f.paid && !live(KEY.paid) && diff.lt(0) && st.moved.gt(0) && !movedNoTag) {
+    reviews.push(review(rk('deposit_below_moved'), 'العربون على الأوردر أقل من العربون اللي اتنقل له من الأوردر القديم: صحّح التاج للعربون الكلي', { order: f.name, orderId: f.id }));
+  } else if (!f.paid && !live(KEY.paid) && !diff.isZero() && !movedNoTag) {
     const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
     if (diff.gt(0) && live(KEY.delivered)) {
       reviews.push(review(rk('deposit_after_delivery'), 'العربون اتضاف أو زاد بعد ما الأوردر اتسجّل إنه اتسلّم', { order: f.name, orderId: f.id }));
@@ -396,7 +401,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
       // missing part would land on Black Horse as money to collect.
       const paidMissing = (f.paid || live(KEY.paid)) && f.total.gt(st.credited);
       const depositGap = f.deposit.minus(st.credited);
-      const depositMissing = !f.paid && !live(KEY.paid) && !depositGap.isZero() && !(depositGap.lt(0) && st.moved.gt(0));
+      const depositMissing = !f.paid && !live(KEY.paid) && !depositGap.isZero() && !(depositGap.lt(0) && st.moved.gt(0) && f.deposit.isZero());
       if (paidMissing || depositMissing) {
         reviews.push(review(rk('delivery_waits'), paidMissing ? 'التسليم مستني قيد الدفع يتسجّل الأول' : 'التسليم مستني قيد العربون يتسجّل الأول', { order: f.name, orderId: f.id }));
         return { entries, reviews, facts: f };

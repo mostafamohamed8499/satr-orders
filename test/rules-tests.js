@@ -495,6 +495,30 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(p.entries.map(lineSet), [['Cr bank 300', 'Cr vodafone_cash 50', 'Dr customer_deposits 350']]);
   });
 
+  await test('س1/س4 F5: the new order of an exchange — no tag: nothing; tag above the moved deposit: the difference; tag below: review and the delivery waits', () => {
+    const moved = (L) => L.post({ entryDate: '2027-01-04', description: 'نقل عربون', sourceType: 'deposit_move', idempotencyKey: 'order:999:exchange',
+      lines: [{ account: { key: 'customer_deposits' }, debit: '400', credit: '0', orderRef: '999' }, { account: { key: 'customer_deposits' }, debit: '0', credit: '400', orderRef: '2002' }] });
+    const o = (over = {}) => depositOrder({ id: 'gid://shopify/Order/2002', legacyId: '2002', name: '#2002', ...over });
+    const dlv = (tags) => o({ tags: [...tags, 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z' });
+    // No tag: nothing for the deposit; the delivery clears the 400 moved in.
+    let L = new MiniLedger(); moved(L);
+    let p = L.sync(dlv([]), ctx());
+    assert.deepStrictEqual([p.entries.map((e) => e.sourceType), p.reviews], [['order_delivered', 'order_cogs'], []]);
+    eq(L.credit('customer_deposits', '2002'), 0);
+    // Tag 500 (400 moved + 100 new): only the 100.
+    L = new MiniLedger(); moved(L);
+    p = L.sync(o({ tags: ['deposit-500'] }), ctx());
+    assert.deepStrictEqual(p.entries.map(lineSet), [['Cr customer_deposits 100', 'Dr vodafone_cash 100']]);
+    // Tag 200 < 400 moved: review, nothing posted, the delivery waits.
+    L = new MiniLedger(); moved(L);
+    p = L.sync(dlv(['deposit-200']), ctx());
+    assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], ['order:2002:deposit_below_moved', 'order:2002:delivery_waits']]);
+    eq(L.credit('customer_deposits', '2002'), 400);
+    // Tag corrected to 400: the delivery goes.
+    p = L.sync(dlv(['deposit-400']), ctx());
+    assert.deepStrictEqual([p.entries.map((e) => e.sourceType), p.reviews], [['order_delivered', 'order_cogs'], []]);
+  });
+
   await test('س7 F2: cancelled after delivery → «اتلغى بعد ما اتسلّم», no forfeit, no new entry', () => {
     const dlv = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-09T09:00:00Z', ...over });
     // Delivery posted, then cancelled in Shopify.
