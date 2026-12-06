@@ -941,6 +941,13 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(r.status, 0, `${m[2]} review finding(s) failed:\n${(r.stdout || '').slice(-3000)}`);
     assert.ok(Number(m[1]) >= 9, `only ${m[1]} review tests ran`);
   });
+  await test('review: every finding in test/review-2.0.4-findings-tests.js passes (M1–M5, kept as written)', () => {
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, 'review-2.0.4-findings-tests.js')], { encoding: 'utf8', timeout: 300000 });
+    const m = /(\d+) passed, (\d+) failed/.exec(r.stdout || '');
+    assert.ok(m, `no summary line:\n${(r.stdout || '').slice(-2000)}\n${(r.stderr || '').slice(-2000)}`);
+    assert.strictEqual(r.status, 0, `${m[2]} review finding(s) failed:\n${(r.stdout || '').slice(-3000)}`);
+    assert.ok(Number(m[1]) >= 5, `only ${m[1]} review tests ran`);
+  });
 
   // ---- Database (supabase/migrations on an in-memory Postgres via PGlite; never a real project) ----
   console.log('\nDatabase (PGlite):');
