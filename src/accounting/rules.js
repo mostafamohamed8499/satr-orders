@@ -75,6 +75,15 @@ function correctionWallets(st, amount, fallback) {
   return out;
 }
 
+/**
+ * A stage posted BY HAND («قيد يدوي» with «رقم الأوردر») counts as done, so removing «قيوده يدوي»
+ * never posts it again (§4 «بتكمّل بس المراحل اللي لسه ملهاش قيد», M1). Revision numbers are not used.
+ */
+function markManualStage(st, base) {
+  const s = st.slots.get(base) || { count: 0, live: false };
+  s.live = true;
+  st.slots.set(base, s);
+}
 /** Record one entry's key in a state's slots. */
 function addSlot(st, key, status) {
   if (!key) return;
@@ -900,6 +909,12 @@ function orderStates(entries) {
         if (l.account_key === 'sales_discounts') disc = disc.plus(l.debit).minus(l.credit);
       }
       if (e.source_type === 'order_delivered' && e.status !== 'reversed') st.delivered = { sales, shipping: ship, discount: disc };
+      if (e.source_type === 'manual' && e.status !== 'reversed') {
+        const has = (key) => e.lines.some((l) => String(l.order_ref) === String(ref) && l.account_key === key);
+        if (has('sales_revenue')) { markManualStage(st, KEY.delivered(ref)); if (!st.delivered) st.delivered = { sales, shipping: ship, discount: disc }; }
+        if (has('cogs')) markManualStage(st, KEY.cogs(ref));
+        if (has('forfeited_deposits')) markManualStage(st, KEY.forfeit(ref));
+      }
       if (String(e.id).startsWith('queued:') && (DEPOSIT_TYPES.has(e.source_type) || e.source_type === 'deposit_move')) st.pendingPrepay = true;
       if (e.source_type === 'order_deposit' && e.status !== 'reversed') {
         addDepositWallets(st, e.lines.filter((l) => String(l.order_ref) === String(ref)).map((l) => ({ key: l.account_key, debit: money(l.debit), credit: money(l.credit) })));

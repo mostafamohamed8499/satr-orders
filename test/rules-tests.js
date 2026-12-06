@@ -687,6 +687,26 @@ module.exports = async function rulesTests(test) {
     eq(L7.credit('sales_revenue'), 1200);
   });
 
+  await test('§4 M1: a stage entered by hand with «رقم الأوردر» counts as done when «قيوده يدوي» is removed; the stages with no entry still post', () => {
+    const L = new MiniLedger();
+    const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
+    L.sync(depositOrder(), ctx());
+    assert.deepStrictEqual(L.sync(deliveredO({ manualPosting: true }), ctx({ today: '2027-01-12' })).entries, []);
+    const m = (k, d, c) => ({ account: { key: k }, debit: String(d), credit: String(c), orderRef: '1001' });
+    L.post({ entryDate: '2027-01-12', description: 'تسليم #1001 يدوي', sourceType: 'manual', idempotencyKey: 'app:m-1001',
+      lines: [m('customer_deposits', 400, 0), m('courier_receivable', 870, 0), m('sales_revenue', 0, 1200), m('shipping_income', 0, 70)] });
+    // Mark removed: the delivery was posted by hand (no automatic one); the cost has no entry, so it posts.
+    const p = L.sync(deliveredO(), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual([p.entries.map((e) => e.idempotencyKey), p.reviews], [['order:1001:cogs'], []]);
+    eq(L.credit('sales_revenue'), 1200);
+    // The same manual entry WITHOUT the order number is not linked to the order: the delivery posts (nothing to tell it apart).
+    const L2 = new MiniLedger();
+    L2.sync(depositOrder(), ctx());
+    L2.post({ entryDate: '2027-01-12', description: 'x', sourceType: 'manual', idempotencyKey: 'app:m-x',
+      lines: [{ account: { key: 'courier_receivable' }, debit: '10', credit: '0' }, { account: { key: 'sales_revenue' }, debit: '0', credit: '10' }] });
+    assert.deepStrictEqual(L2.sync(deliveredO(), ctx({ today: '2027-01-14' })).entries.map((e) => e.idempotencyKey), ['order:1001:delivered', 'order:1001:cogs']);
+  });
+
   await test('§4 «اعكس وهسجّله بإيدي»: an order marked satr.manual_posting gets no entry and no review until the mark is removed', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
