@@ -148,4 +148,4 @@
 
 ## التجميد
 
-كود الحسابات متجمّد لحد `2027-01-01`: `src/accounting/`، `src/main/books.js`، `src/main/accounting.js`، `src/shared/lifecycle.js`، و`supabase/migrations/`. أي تغيير فيهم قبل التاريخ ده ممنوع إلا لو مصطفى طلبه بالاسم. `npm test` بيتأكد إن الملف ده والتستات المعروفة موجودين.
+كود الحسابات متجمّد لحد `2027-01-01`: `src/accounting/`، `src/main/books.js`، `src/main/accounting.js`، `src/main/acctQueue.js`، `src/shared/lifecycle.js`، و`supabase/migrations/`. أي تغيير فيهم قبل التاريخ ده ممنوع إلا لو مصطفى طلبه بالاسم. البصمة بتاعة كل ملف في [FREEZE.json](FREEZE.json)، و`npm test` بيفشل لو ملف منهم اتغيّر أو ملف جديد اتضاف قبل التاريخ (التغيير المسموح لازم يحدّث FREEZE.json في نفس الـ commit).

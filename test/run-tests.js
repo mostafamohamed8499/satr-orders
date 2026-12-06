@@ -954,6 +954,19 @@ const rawOrder = (over = {}) => ({
   await require('./known-issues-tests')(test, known);
   await require('./audit-tests')(test);
 
+  // ---- Freeze (docs/FREEZE.json): accounting code is not changed before 2027-01-01 ----
+  await test('freeze: no accounting file changed or added before the date in docs/FREEZE.json', () => {
+    const crypto = require('crypto');
+    const fz = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/FREEZE.json'), 'utf8'));
+    const cairoToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo' }).format(new Date());
+    if (cairoToday >= fz.until) return;
+    const list = (dir, ext) => fs.readdirSync(path.join(ROOT, dir)).filter((f) => f.endsWith(ext)).map((f) => `${dir}/${f}`);
+    const now = [...list('src/accounting', '.js'), 'src/main/books.js', 'src/main/accounting.js', 'src/main/acctQueue.js', 'src/shared/lifecycle.js', ...list('supabase/migrations', '.sql')].sort();
+    assert.deepStrictEqual(now, Object.keys(fz.files).sort(), 'a frozen file was added or removed');
+    const changed = now.filter((f) => crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, f))).digest('hex') !== fz.files[f]);
+    assert.deepStrictEqual(changed, [], `frozen until ${fz.until}: only if Mostafa asks for it by name (then update docs/FREEZE.json in the same commit)`);
+  });
+
   // ---- The independent review's findings (test/review-findings-tests.js, kept as written; run as-is) ----
   console.log('\nReview findings:');
   await test('review: every finding in test/review-findings-tests.js passes', () => {

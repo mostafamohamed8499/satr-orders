@@ -1,0 +1,29 @@
+{
+ "until": "2027-01-01",
+ "note": "Accounting code is frozen until this date (docs/KNOWN-ISSUES.md). npm test fails if any file here changes or a file is added before then.",
+ "files": {
+  "src/accounting/audit.js": "d6c0bd0e28c8c923247e8c06111acff44de16df3f3875aed51e981b82b1449eb",
+  "src/accounting/backup.js": "928572add51e838ef93189c8904788ec685d7ba783fdc49163750b6706241135",
+  "src/accounting/entry.js": "a146ba7037d17783950cd2098980849548c8c7c0ec9f3c632f3c80df452256b9",
+  "src/accounting/index.js": "673af60cd755f5fab9cccabacdcabac15437f8432434482653f31b600ab8f566",
+  "src/accounting/money.js": "c5fafd1fddd23529f937fe0f73a196c5926c7057668fe38beb316238da52a9c8",
+  "src/accounting/reports.js": "9be3d87ec5647e8f79980441e49ac1efdb395f9b35b1fb9da2fafe16febadeb7",
+  "src/accounting/rules.js": "fa8bb841be7f41dd4c70678031aae16883b542d0f8e776fb826896911cddf359",
+  "src/accounting/tables.js": "dd3dcb62ef5e09e22ec578b3bd707b676b2594aba304fa389c9de62c302b572a",
+  "src/main/accounting.js": "40d79ee6e23e7085af6f910b591d015bf55d65380bc3eee34a3f1e9cbbaaa462",
+  "src/main/acctQueue.js": "2eed0b13f2f9f5840d6571e115c8afc2efc8f75f6dca50789041c41627c556ce",
+  "src/main/books.js": "9ddedd40879fd43f0dd10188bff1421becaf4ece736f944b231780a53bdca42d",
+  "src/shared/lifecycle.js": "8566e4eb733c35a73404aa4917c0872c5ca0414bbd28fd4f251ad1b8f91d6275",
+  "supabase/migrations/20261204000001_tenancy.sql": "af05f076e3b19e21111af2161a9ee5443fb1f9ca3eb65bae7795618620ca19db",
+  "supabase/migrations/20261204000002_chart_of_accounts.sql": "f110d42e77b1f8b3e288d3608e622ddff0afc37289fa011ab2617cb524e8c02b",
+  "supabase/migrations/20261204000003_periods.sql": "bdd16488145c09551fe14b594908229941bdff72933ede6e68212735a4ec1e28",
+  "supabase/migrations/20261204000004_ledger.sql": "4bce39cfd2493ea99a083352c5ddccfe209f10324d4548c28b04d84d8d503ef5",
+  "supabase/migrations/20261204000005_posting.sql": "3c5891539b2cf49782d506a7ebdb82299ea2a147e42a5354352855b8de5b583c",
+  "supabase/migrations/20261204000006_reports.sql": "7179c9ef0c10e8a51504f7183c632c3b8c3899ab8eacf22d4e93b0ca16f72190",
+  "supabase/migrations/20261204000007_app_support.sql": "b316356d388b95797030e2de63f6aa6f80ab0a07ecfb584bb34e8b00bd69a8fc",
+  "supabase/migrations/20261204000008_lock_private_functions.sql": "694c2bd83cb9dd3ff6f909ee22d5290d733d94bf4f8f44726345ee5a9d9dbcd6",
+  "supabase/migrations/20261206000009_satr_rules.sql": "65eb94dd53869ecc7ff380dd2f0dcc115b740e7cd3d55b8a2cf315293697cfb3",
+  "supabase/migrations/20261207000010_reversed_key.sql": "54b786186606e9b68d7c49e1ff04bc6375bf39e5119441e44f26b872f943f413",
+  "supabase/migrations/20261208000011_recompute_reversal.sql": "85263a67af27dcb68e0934d123be2fe25905a1679456b3026ee8fe615873f6b8"
+ }
+}
