@@ -741,6 +741,23 @@ module.exports = async function rulesTests(test) {
     }
   });
 
+  await test('§4 R5: after a reversed refund re-posted the forfeit, that forfeit reversed «هسجّله بإيدي» is not posted again', () => {
+    const refused = depositOrder({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-09T10:00:00Z' });
+    const L = new MiniLedger();
+    L.sync(depositOrder(), ctx());
+    L.sync(refused, ctx());
+    L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:forfeit').id);
+    L.post(R.refundDraft({ id: '1001', name: '#1001', amount: '400', wallet: 'vodafone_cash', day: '2027-01-10' }));
+    L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:refund').id, true);
+    assert.deepStrictEqual(L.sync(refused, ctx()).entries.map((e) => e.idempotencyKey), ['order:1001:forfeit#2']);
+    L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:forfeit#2').id); // «هسجّله بإيدي»
+    L.post({ entryDate: '2027-01-11', description: 'رجّعت 250 من العربون', sourceType: 'manual', idempotencyKey: 'app:r-1001',
+      lines: [{ account: { key: 'customer_deposits' }, debit: '250', credit: '0', orderRef: '1001' }, { account: { key: 'cash' }, debit: '0', credit: '250', orderRef: '1001' }] });
+    const p = L.sync(refused, ctx());
+    assert.deepStrictEqual([p.entries, p.reviews], [[], []]);
+    eq(L.credit('forfeited_deposits'), 0);
+  });
+
   await test('§4 M1: a stage entered by hand with «رقم الأوردر» counts as done when «قيوده يدوي» is removed; the stages with no entry still post', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });

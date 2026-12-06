@@ -299,8 +299,10 @@ function planOrder(o, ledger = emptyState(), ctx) {
       const slot = st.slots.get(base);
       const prev = slot && st.entries.get(revKey(base, slot.count));
       // «رجّعت العربون» reverses the forfeit itself; once that refund is reversed too (a mistake),
-      // the order is back to «refused, deposit kept» and the forfeit is posted again (M5).
-      const byRefund = base === KEY.forfeit(f.id) && st.slots.has(KEY.refund(f.id));
+      // the order is back to «refused, deposit kept» and the forfeit is posted again (M5). Each refund
+      // reversed one forfeit: a later forfeit reversed «هسجّله بإيدي» stays by hand (R5).
+      const refundSlot = st.slots.get(KEY.refund(f.id));
+      const byRefund = base === KEY.forfeit(f.id) && !!refundSlot && !!slot && slot.count <= refundSlot.count;
       if (!byRefund && (!prev || !st.recompute.has(String(prev.id)))) {
         if (!st.manualPosted && !reviews.some((r) => r.key === rk('reversed'))) {
           reviews.push(review(rk('reversed'), 'قيد الأوردر ده اتعكس ومتعادش: سجّله بإيدك وحط رقم الأوردر في القيد', { order: f.name, orderId: f.id }));
