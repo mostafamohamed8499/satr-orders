@@ -92,6 +92,22 @@ async function test(name, fn) {
     console.log('  ✗', name, '\n     ', e.message);
   }
 }
+/**
+ * A known open problem (docs/KNOWN-ISSUES.md): its test states what should happen and still fails,
+ * so it is shown as skipped, with the reason. Kept, never deleted. If it starts passing, the run
+ * fails until the test moves to the regular tests and KNOWN-ISSUES.md is updated.
+ */
+async function known(name, reason, fn) {
+  try {
+    await fn();
+  } catch (e) {
+    skipped++;
+    console.log('  ⚠ SKIPPED (known):', name, '\n      ', reason);
+    return;
+  }
+  failed++;
+  console.log('  ✗', name, '\n      a known issue now passes: move its test to the regular tests and update docs/KNOWN-ISSUES.md');
+}
 
 const AREAS = JSON.parse(fs.readFileSync(path.join(ROOT, 'assets/areas.json'), 'utf8'));
 const P = A.parseAreas(AREAS);
@@ -935,6 +951,7 @@ const rawOrder = (over = {}) => ({
   await require('./rules-tests')(test);
   await require('./accounting-tests')(test);
   await require('./books-tests')(test);
+  await require('./known-issues-tests')(test, known);
 
   // ---- The independent review's findings (test/review-findings-tests.js, kept as written; run as-is) ----
   console.log('\nReview findings:');

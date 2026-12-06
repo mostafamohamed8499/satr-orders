@@ -861,3 +861,5 @@ module.exports = async function rulesTests(test) {
 };
 
 module.exports.MiniLedger = MiniLedger;
+
+module.exports.helpers = { ctx, depositOrder, lineSet, eq };
