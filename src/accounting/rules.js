@@ -846,12 +846,19 @@ function openingDepositDraft({ id, name, amount, booksStart }) {
  */
 function openingCandidates(orders, booksStart, costOf = () => null) {
   const deposits = [];
+  const courier = [];
   let inTransit = ZERO;
+  let courierTotal = ZERO;
   const missingCost = [];
   for (const o of orders) {
     const f = orderFacts(o, { costOf });
     if (!f.createdDay || f.createdDay >= booksStart) continue;
     const closedBy = (d) => d && d < booksStart;
+    // «عند بلاك هورس»: COD of orders delivered before the start that Black Horse hasn't transferred yet.
+    if (closedBy(f.deliveredDay) && !hasTag(o, 'cod-settled') && !f.returned && !f.cancelled && !f.paid) {
+      const cod = f.total.minus(f.deposit);
+      if (cod.gt(0)) { courier.push({ id: f.id, name: f.name, amount: cod.toString() }); courierTotal = courierTotal.plus(cod); }
+    }
     if (closedBy(f.deliveredDay) || closedBy(f.returnedDay) || closedBy(f.cancelledDay)) continue;
     if (f.cancelled && !f.cancelledDay) continue;
     const amount = f.paid ? f.total : f.deposit;
@@ -861,7 +868,7 @@ function openingCandidates(orders, booksStart, costOf = () => null) {
       else inTransit = inTransit.plus(f.cost);
     }
   }
-  return { deposits, inTransit: inTransit.toString(), missingCost };
+  return { deposits, inTransit: inTransit.toString(), missingCost, courier, courierTotal: courierTotal.toString() };
 }
 
 /** س16. n: this count's number that day (1 = the first; a recount the same day is #2, #3…). */

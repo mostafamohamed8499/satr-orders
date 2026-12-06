@@ -195,6 +195,10 @@ module.exports = async function rulesTests(test) {
     const cand = R.openingCandidates([o(), { ...o(), legacyId: '980', name: '#980', tags: ['deposit-200', 'shipped', 'delivered'], deliveredAt: '2026-12-29T10:00:00Z' }], '2027-01-01', costOf);
     assert.deepStrictEqual(cand.deposits, [{ id: '990', name: '#990', amount: '300', paid: false }], 'delivered before the start: not open');
     eq(cand.inTransit, 280);
+    // «عند بلاك هورس»: #980 delivered before the start and not «cod-settled» → its COD (770 − 200) per order.
+    assert.deepStrictEqual([cand.courier, cand.courierTotal], [[{ id: '980', name: '#980', amount: '570' }], '570']);
+    const settledToo = R.openingCandidates([{ ...o(), legacyId: '980', name: '#980', tags: ['deposit-200', 'shipped', 'delivered', 'cod-settled'], deliveredAt: '2026-12-29T10:00:00Z' }], '2027-01-01', costOf);
+    assert.deepStrictEqual([settledToo.courier, settledToo.courierTotal], [[], '0'], 'already transferred: nothing at Black Horse');
     const od = R.openingDepositDraft({ ...cand.deposits[0], booksStart: '2027-01-01' });
     assert.deepStrictEqual(lineSet(od), ['Cr customer_deposits 300', 'Dr opening_balance 300']);
     assert.strictEqual(od.idempotencyKey, 'order:990:opening_deposit');

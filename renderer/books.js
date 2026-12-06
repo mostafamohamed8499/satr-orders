@@ -593,7 +593,8 @@ function bkOpeningForm(pre, o) {
   const deps = pre ? pre.deposits : [];
   $('#opForm').innerHTML = `
     <div class="row2">${field(WALLET_LABEL.cash, amountInput('opCash'))}${field(WALLET_LABEL.vodafone_cash, amountInput('opVf'))}</div>
-    <div class="row2">${field(WALLET_LABEL.bank, amountInput('opBank'))}${field('عند بلاك هورس (لو ستر مديون لهم اكتبه بالسالب)', amountInput('opCourier'))}</div>
+    <div class="row2">${field(WALLET_LABEL.bank, amountInput('opBank'))}${field('عند بلاك هورس (لو ستر مديون لهم اكتبه بالسالب)', amountInput('opCourier', pre && pre.courier && pre.courier.length ? pre.courierTotal : ''))}</div>
+    ${pre && pre.courier && pre.courier.length ? `<p class="hint">${esc(t('اتسلّم ولسه ما اتحوّلش (راجعه مع كشف بلاك هورس): {list}', { list: pre.courier.map((c) => `${c.name} ${uiMoney(num(c.amount))}`).join(LIST_SEP) }))}</p>` : ''}
     <div class="row2">${field('المخزون في المخزن', amountInput('opStock'))}${field('قطع مع بلاك هورس لسه ما اتسلّمتش (بالتكلفة)', amountInput('opTransit', pre ? pre.inTransit : ''))}</div>
     ${pre && pre.missingCost.length ? `<p class="hint">${esc(t('أوردرات في الطريق من غير تكلفة: {list}', { list: pre.missingCost.join(LIST_SEP) }))}</p>` : ''}
     ${field('على البطاقة (إعلانات لسه ما اتسدّتش)', amountInput('opCard'))}
