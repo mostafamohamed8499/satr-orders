@@ -154,7 +154,7 @@ async function bkSummary(body) {
             ${r.reason === 'استبدال: انقل العربون للأوردر الجديد' ? `<button class="small" data-bkexchange="${esc(r.orderId || '')}">${esc(t('نقل العربون'))}</button>` : ''}
             ${r.reason === 'طريقة الدفع مش متربطة بمحفظة' ? `<button class="small" data-bkgo="setup">${esc(t('اربط طريقة الدفع'))}</button>` : ''}
             ${r.reason === 'منتج من غير تكلفة' ? `<button class="small" data-bkgo="costs">${esc(t('اكتب التكلفة'))}</button>` : ''}
-            <button class="ghost small" data-bkdismiss="${esc(r.key)}">${esc(t('تجاهل'))}</button>
+            ${/:shopify_(unread|missing)$/.test(r.key) ? '' : `<button class="ghost small" data-bkdismiss="${esc(r.key)}">${esc(t('تجاهل'))}</button>`}
           </td></tr>`).join('')}
       </tbody></table></div>` : `<p class="muted">${esc(t('مفيش حاجة محتاجة مراجعة ✓'))}</p>`}
       ${o.shopifyCostError ? `<p class="hint">${esc(t('ستر مش قادر يقرأ التكلفة من Shopify (محتاج صلاحية read_products). اكتب التكلفة من «تكلفة المنتجات».'))}</p>` : ''}

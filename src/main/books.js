@@ -82,6 +82,9 @@ const needAmount = (v) => {
 /** Messages thrown by rules.js are Arabic interface text: translate them. */
 const tr = (fn) => { try { return fn(); } catch (e) { throw new Error(t(e.message)); } };
 
+/** Reviews «تجاهل» can't hide: an order waiting for Shopify (R6). */
+const KEEP_REVIEW = /:shopify_(unread|missing)$/;
+
 class Books {
   /** accounting: Accounting; getOrders(): the synced orders; userData: folder for the review list. */
   constructor({ accounting, getOrders, userData, now, getShopify, refreshOrder, retryDelayMs }) {
@@ -133,7 +136,7 @@ class Books {
 
   addReviews(list, persist = true) {
     const at = new Date(this.now()).toISOString();
-    for (const r of list) if (!this.dismissed.has(r.key)) this.reviews.set(r.key, { at, ...this.reviews.get(r.key), ...r });
+    for (const r of list) if (!this.dismissed.has(r.key) || KEEP_REVIEW.test(r.key)) this.reviews.set(r.key, { at, ...this.reviews.get(r.key), ...r });
     if (persist) this.save();
   }
 
@@ -142,6 +145,8 @@ class Books {
   }
 
   dismissReview(key) {
+    // An order Shopify can't be read for is waiting, not done: its review stays until the read works (R6).
+    if (KEEP_REVIEW.test(String(key))) return this.listReviews();
     this.reviews.delete(key);
     this.dismissed.add(key);
     this.save();
@@ -346,7 +351,8 @@ class Books {
               const manual = fresh.get(o.id);
               // Never dropped silently (M4): the order posts nothing now, shows why in «محتاج مراجعة»,
               // and is planned again on the next sync.
-              if (manual === null) p = { ...p, entries: [], deferred: false, reviews: [this.unreadReview(o, fresh.reasons.get(o.id))] };
+              // The order's other reviews stay with it (R6).
+              if (manual === null) p = { ...p, entries: [], deferred: false, reviews: [...p.reviews, this.unreadReview(o, fresh.reasons.get(o.id))] };
               else if (manual !== o.manualPosting) p = R.planOrder({ ...o, manualPosting: manual }, stateOf(o), ctx);
             }
             for (const e of p.entries) { this.acct.enqueue(e, `${e.description}`); n++; }

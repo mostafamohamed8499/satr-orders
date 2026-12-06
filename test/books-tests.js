@@ -481,6 +481,23 @@ module.exports = async function booksTests(test) {
       const bg = new Books({ accounting: acct, getOrders: () => [o2], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-booksM4b-')), now: clock, getShopify: () => shopM, retryDelayMs: 0 });
       assert.strictEqual((await bg.postOrders()).queued, 0);
       assert.deepStrictEqual(bg.listReviews().map((r) => r.key), ['order:1052:shopify_missing']);
+      // R6: «تجاهل» can't hide it — the order is waiting, not done; it stays through later syncs.
+      bg.dismissReview('order:1052:shopify_missing');
+      await bg.postOrders();
+      assert.deepStrictEqual(bg.listReviews().map((r) => r.key), ['order:1052:shopify_missing']);
+      // R6: the order's other reviews stay next to it (here: a product with no cost).
+      let down = false;
+      const shopR = {
+        async lineItemCosts(ids) { return new Map(ids.map((id) => [id, [{ variantId: 'vNoCost', unitCost: null }]])); },
+        async manualPostingFlags(ids) { if (down) throw new Error('Throttled'); return new Map(ids.map((id) => [id, false])); },
+      };
+      let o3 = { ...o, id: 'gid://shopify/Order/1053', legacyId: '1053', name: '#1053', items: [{ title: 'جديد', variantId: 'vNoCost', price: 600, quantity: 2 }] };
+      const b3 = new Books({ accounting: acct, getOrders: () => [o3], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-booksM4c-')), now: clock, getShopify: () => shopR, retryDelayMs: 0 });
+      assert.strictEqual((await b3.postOrders()).queued, 1, 'the deposit posts');
+      o3 = { ...o3, tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2026-11-06T10:00:00Z' };
+      down = true;
+      assert.strictEqual((await b3.postOrders()).queued, 0);
+      assert.deepStrictEqual(b3.listReviews().map((r) => r.key).sort(), ['order:1053:cost', 'order:1053:shopify_unread']);
     });
 
     await test('books e2e: F4 — one sync posts a new delivered order\'s deposit, then (second pass, after the queue is sent) its delivery', async () => {
