@@ -22,12 +22,13 @@
    - في **Access ← Scopes** حط الصلاحيات دي:
 
      ```
-     read_orders,write_orders,read_draft_orders,write_draft_orders,read_products,read_payment_terms,write_payment_terms,read_inventory,write_inventory,read_locations
+     read_orders,write_orders,read_all_orders,read_draft_orders,write_draft_orders,read_products,read_payment_terms,write_payment_terms,read_inventory,write_inventory,read_locations
      ```
 
      | الصلاحية | ليه |
      |---|---|
      | `read_orders` / `write_orders` | قراية الأوردرات، والتاجات (`tagsAdd`، و`tagsRemove` لتاج العربون بس)، والـ metafield بتاع المنطقة |
+     | `read_all_orders` | الأوردرات اللي عدّى عليها أكتر من 60 يوم (من غيرها Shopify بيخبّيها، والحسابات تفتكرها اتمسحت) |
      | `read_draft_orders` / `write_draft_orders` | أوردرات الرسائل (`draftOrderCreate` و `draftOrderComplete`) |
      | `read_products` | اختيار المنتج واللون والمقاس والطول |
      | `read_payment_terms` / `write_payment_terms` | شروط الدفع "Due on fulfillment" عشان الأوردر ما يتسجلش مدفوع |
