@@ -12,6 +12,8 @@ const path = require('path');
 const { money } = require('../src/accounting/money');
 const { Accounting } = require('../src/main/accounting');
 const { Books } = require('../src/main/books');
+const A = require('../src/accounting/audit');
+const R = require('../src/accounting/rules');
 
 const eq = (a, b, msg) => assert.strictEqual(money(a).toString(), money(b).toString(), msg);
 const parseAmount = (v) => { const n = Number(String(v).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
@@ -580,6 +582,30 @@ module.exports = async function booksTests(test) {
       assert.ok(en.rows.some((r) => r[0] === 'Total assets'));
       const pl = await books.report('pl', '2026-10-01', '2026-11-30');
       assert.deepStrictEqual(pl.headers.slice(1, 3), ['2026-10', '2026-11']);
+    });
+
+    await test('books e2e: the daily check reads only, once a day; each run replaces the last one\'s findings', async () => {
+      const before = (await entries()).length;
+      // A statement import with a 65 return fee whose fees entry is not in the books: the check must see it.
+      books.recordStatement({ statementLines: [{ line: 1, order: '#X', collected: 0, returnFee: 65 }], returnFees: 65, day: '2026-11-20' }, R.planSettlement({ key: 'fp-e2e', day: '2026-11-20', returnFees: 65 }));
+      books.addReviews([{ key: 'audit:0:stale:1.00', reason: A.REASON.held }]);
+      const r = await books.auditIfDue(true);
+      assert.ok(r && r.found >= 1, JSON.stringify(r));
+      assert.strictEqual((await entries()).length, before, 'nothing posted');
+      assert.strictEqual(acct.queue.items.length, 0, 'nothing queued');
+      const found = books.listReviews().filter((x) => x.key.startsWith('audit:'));
+      assert.strictEqual(found.length, r.found, 'the stale finding is gone');
+      for (const x of found) assert.ok(Object.values(A.REASON).includes(x.reason), x.reason);
+      assert.ok(found.some((x) => x.key.startsWith('audit:statement:') && x.books === '0.00' && x.expected === '65.00'));
+      assert.strictEqual(await books.auditIfDue(), null, 'not again the same day');
+      const x = found[0];
+      books.dismissReview(x.key);
+      now += 25 * 3600 * 1000;
+      const again = await books.auditIfDue();
+      assert.ok(again, 'a day later it runs again');
+      assert.ok(!books.listReviews().some((y) => y.key === x.key), 'a dismissed finding with the same amount stays dismissed');
+      assert.strictEqual((await entries()).length, before);
+      assert.ok(mkBooks().auditAt === books.auditAt, 'the last run time is kept across restarts');
     });
   } finally {
     await fake.close();

@@ -797,8 +797,9 @@ app.whenReady().then(() => {
   accounting.on('status', (st) => send('acct:status', st));
   accounting.start();
   books = new Books({ accounting, getOrders: () => (sync ? sync.list() : []), userData: app.getPath('userData'), getShopify: () => client, refreshOrder: (id) => sync.refresh(id) });
-  // Hourly (and shortly after start): every synced order, and recurring expenses that fell due.
-  const booksTick = () => books.postOrders().then(() => books.postRecurringDue()).then(() => send('books:changed', null)).catch((e) => console.error('books:', e.message));
+  // Hourly (and shortly after start): every synced order, recurring expenses that fell due, and once a
+  // day the read-only check of the books against Shopify (docs/KNOWN-ISSUES.md).
+  const booksTick = () => books.postOrders().then(() => books.postRecurringDue()).then(() => books.auditIfDue()).then(() => send('books:changed', null)).catch((e) => console.error('books:', e.message));
   setTimeout(booksTick, 60000);
   setInterval(booksTick, 3600 * 1000);
 });

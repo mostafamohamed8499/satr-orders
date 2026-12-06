@@ -148,7 +148,7 @@ async function bkSummary(body) {
         ${reviews.map((r) => `<tr data-key="${esc(r.key)}">
           <td>${esc(t(r.reason))}</td>
           <td>${r.order ? `<span class="ordname">${esc(r.order)}</span>` : '—'}</td>
-          <td class="muted">${esc([r.day, r.gateway, r.amount != null ? uiMoney(num(r.amount)) : '', r.currency, r.error].filter(Boolean).join(' · '))}</td>
+          <td class="muted">${esc([r.day, r.gateway, r.amount != null ? uiMoney(num(r.amount)) : '', r.currency, r.error, r.books != null ? (r.expected != null ? t('في الدفاتر {books}، المفروض {expected}', { books: uiMoney(num(r.books)), expected: uiMoney(num(r.expected)) }) : t('في الدفاتر {books}', { books: uiMoney(num(r.books)) })) : ''].filter(Boolean).join(' · '))}</td>
           <td class="bk-rowbtns">
             ${REFUND_REASONS.has(r.reason) ? `<button class="small" data-bkrefund="${esc(r.orderId || '')}">${esc(t('رجّعت العربون'))}</button>` : ''}
             ${r.reason === 'استبدال: انقل العربون للأوردر الجديد' ? `<button class="small" data-bkexchange="${esc(r.orderId || '')}">${esc(t('نقل العربون'))}</button>` : ''}

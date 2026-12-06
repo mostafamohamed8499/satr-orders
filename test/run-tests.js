@@ -917,7 +917,7 @@ const rawOrder = (over = {}) => ({
     const rules = fs.readFileSync(path.join(ROOT, 'src/accounting/rules.js'), 'utf8');
     // without Meta's column-name synonyms (they match file headers, they are not interface text)
     const rulesUi = rules.slice(0, rules.indexOf('const META_DAY')) + rules.slice(rules.indexOf('function parseMetaSpend'));
-    const src = rulesUi + ['src/accounting/tables.js', 'src/main/books.js', 'renderer/books.js'].map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
+    const src = rulesUi + ['src/accounting/tables.js', 'src/accounting/audit.js', 'src/main/books.js', 'renderer/books.js'].map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8')).join('\n');
     const lits = [...src.matchAll(/'([^'\n]*[؀-ۿ][^'\n]*)'/g)].map((m) => m[1]).filter((k) => !/=>|[\\|]/.test(k));
     assert.deepStrictEqual([...new Set(lits)].filter((k) => !norm.has(I.norm(k))), []);
   });
@@ -952,6 +952,7 @@ const rawOrder = (over = {}) => ({
   await require('./accounting-tests')(test);
   await require('./books-tests')(test);
   await require('./known-issues-tests')(test, known);
+  await require('./audit-tests')(test);
 
   // ---- The independent review's findings (test/review-findings-tests.js, kept as written; run as-is) ----
   console.log('\nReview findings:');

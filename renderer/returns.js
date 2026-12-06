@@ -417,7 +417,9 @@ function renderStatement() {
         // import that settles them later, so it is never counted twice (N8).
         const all = L.statementBooks(st, picked.map((m) => m.orderName));
         const share = all ? Math.max(0, Math.round((Number(v.received) - (all.received - received)) * 100) / 100) : Number(v.received);
-        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: String(share), ...fees, expectedCod, diffs, lines });
+        // Every line of the file, for the daily check: its return fees are booked once (docs/KNOWN-ISSUES.md K4, K5).
+        const statementLines = st.matches.map((m) => ({ line: m.line, order: m.orderName || m.order || m.phone || '', collected: m.collected, returnFee: m.returnFee || 0 }));
+        await bkSettle({ ref: v.ref || st.fileName, day: v.date, wallet: v.wallet, received: String(share), ...fees, expectedCod, diffs, lines, statementLines });
       }
       state.statement = null;
       renderStatement();

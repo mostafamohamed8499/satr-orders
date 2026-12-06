@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const R = require('../accounting/rules');
+const A = require('../accounting/audit');
 const { isTransient } = require('./acctQueue');
 const T = require('../accounting/tables');
 const { money, ZERO } = require('../accounting/money');
@@ -84,6 +85,8 @@ const tr = (fn) => { try { return fn(); } catch (e) { throw new Error(t(e.messag
 
 /** Reviews «تجاهل» can't hide: an order waiting for Shopify (R6). */
 const KEEP_REVIEW = /:shopify_(unread|missing)$/;
+/** The daily check runs at most this often. */
+const AUDIT_EVERY_MS = 24 * 3600 * 1000;
 
 class Books {
   /** accounting: Accounting; getOrders(): the synced orders; userData: folder for the review list. */
@@ -101,6 +104,8 @@ class Books {
     this.now = now || (() => Date.now());
     this.file = path.join(userData, 'accounting-reviews.json');
     this.infoFile = path.join(userData, 'accounting-info.json');
+    this.statementFile = path.join(userData, 'accounting-statements.json');
+    this.auditAt = 0;
     this.reviews = new Map();
     this.dismissed = new Set();
     this.infoCache = null;
@@ -117,13 +122,14 @@ class Books {
       const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       for (const r of d.reviews || []) this.reviews.set(r.key, r);
       for (const k of d.dismissed || []) this.dismissed.add(k);
+      this.auditAt = Number(d.auditAt) || 0;
     } catch { /* none yet */ }
   }
 
   save() {
     try {
       const tmp = this.file + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({ reviews: [...this.reviews.values()], dismissed: [...this.dismissed] }, null, 1));
+      fs.writeFileSync(tmp, JSON.stringify({ reviews: [...this.reviews.values()], dismissed: [...this.dismissed], auditAt: this.auditAt }, null, 1));
       fs.renameSync(tmp, this.file);
     } catch (e) { console.error('review list not saved:', e.message); }
   }
@@ -376,6 +382,41 @@ class Books {
     return this.running;
   }
 
+  // ─── The daily check (read-only, docs/KNOWN-ISSUES.md) ─────────────────────
+
+  /** Runs the check once a day (force: now). Never posts or reverses anything. */
+  async auditIfDue(force = false) {
+    if (!force && this.auditAt && this.now() - this.auditAt < AUDIT_EVERY_MS) return null;
+    return this.runAudit();
+  }
+
+  /**
+   * Compares the books with Shopify and the posting rules (src/accounting/audit.js) and replaces the
+   * check's findings in «محتاج مراجعة» (audit:…) with what it finds now. Reads only: nothing is
+   * queued, posted or reversed.
+   */
+  async runAudit() {
+    if (await this.autoBlocker()) return null;
+    // Entries still waiting on this device aren't on Supabase yet: the books would look short.
+    if (this.acct.queue.items.length) return null;
+    const orders = await this.withShopifyCosts(this.getOrders().filter((o) => o && (o.legacyId || o.id)));
+    const ctx = await this.ctx();
+    const entries = await this.ledgerEntries([...new Set(orders.map((o) => String(o.legacyId)))]);
+    // An order gone from Shopify matters only if it has entries.
+    const inBooks = new Set(entries.flatMap((e) => (e.lines || []).map((l) => String(l.order_ref || ''))));
+    const fresh = await this.freshManualFlags(orders.filter((o) => inBooks.has(String(o.legacyId))));
+    const missing = new Set([...fresh.reasons].filter(([, why]) => why.missing).map(([id]) => id));
+    const bal = await this.balances();
+    const settlementEntries = (await this.acct.client.rest('GET', `journal_entries?select=status,idempotency_key&org_id=eq.${this.org()}&idempotency_key=like.${encodeURIComponent('settlement:')}*`)) || [];
+    const found = A.auditBooks({ orders, entries, ctx, missing, courierBalance: bal.byKey.courier_receivable || ZERO, statements: this.statementLog(), settlementEntries });
+    for (const k of [...this.reviews.keys()]) if (k.startsWith('audit:')) this.reviews.delete(k);
+    this.addReviews(found, false);
+    this.auditAt = this.now();
+    this.save();
+    this.acct.emit('status', this.acct.status());
+    return { at: this.auditAt, found: found.length };
+  }
+
   /**
    * satr.manual_posting read from Shopify now, per order id: true / false, or null when it can't be
    * read (Shopify down, order gone) so the order waits for the next sync. With no Shopify set up,
@@ -492,12 +533,32 @@ class Books {
       .map((e) => { const x = prior.get(R.keyBase(e.idempotencyKey)); return { ...e, idempotencyKey: R.revKey(R.keyBase(e.idempotencyKey), ((x && x.count) || 0) + 1) }; });
     if (live.length && !entries.length) return { entries: 0, sent: 0, duplicate: live[0] };
     for (const e of entries) this.acct.enqueue(e, e.description);
+    if (entries.length) this.recordStatement(p, planned);
     const diffs = (p.diffs || []).filter((d) => Math.abs(Number(d.diff)) >= 0.01);
     const reviewBase = planned[0] ? R.keyBase(planned[0].idempotencyKey).replace(/:(transfer|fees)$/, '') : `settlement:${fp || uuid()}`;
     this.addReviews(diffs.map((d) => ({ key: `${reviewBase}:diff:${d.orderId}`, reason: 'المحصّل مختلف عن التحصيل بتاع الأوردر', order: d.order, orderId: d.orderId, amount: String(d.diff) })));
     const r = entries.length ? await this.acct.flush() : null;
     const sent = r ? r.sent.length : 0;
     return { entries: entries.length, sent, queued: entries.length > 0 && !!(r && r.stoppedBy) };
+  }
+
+  /**
+   * The statement log for the daily check: per Black Horse statement file (its lines, not its name),
+   * the return fees each import booked (src/accounting/audit.js). Kept on this device.
+   */
+  recordStatement(p, planned) {
+    const m = planned.length ? /^settlement:(.+):(transfer|fees)(#\d+)?$/.exec(planned[0].idempotencyKey) : null;
+    if (!m || !Array.isArray(p.statementLines) || !p.statementLines.length) return;
+    try {
+      const log = A.recordImport(this.statementLog(), p.statementLines, m[1], p.returnFees || 0, p.day);
+      const tmp = this.statementFile + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(log, null, 1));
+      fs.renameSync(tmp, this.statementFile);
+    } catch (e) { console.error('statement log not saved:', e.message); }
+  }
+
+  statementLog() {
+    try { return JSON.parse(fs.readFileSync(this.statementFile, 'utf8')) || {}; } catch { return {}; }
   }
 
   /** Entries (posted, reversed or queued here) whose key is `base` or one of its revisions (#2…). */
