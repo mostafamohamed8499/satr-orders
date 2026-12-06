@@ -934,7 +934,8 @@ function orderStates(entries) {
         if (has('sales_revenue') || has('forfeited_deposits')) {
           for (const l of e.lines) if (String(l.order_ref) === String(ref) && l.account_key === 'customer_deposits') st.cleared = st.cleared.plus(l.debit);
         }
-        if (has('sales_revenue')) { markManualStage(st, KEY.delivered(ref)); if (!st.delivered) st.delivered = { sales, shipping: ship, discount: disc }; }
+        // Its amounts are the owner's: never compared with Shopify's (no «الأوردر اتغيّر» review, R3).
+        if (has('sales_revenue')) markManualStage(st, KEY.delivered(ref));
         if (has('cogs')) markManualStage(st, KEY.cogs(ref));
         if (has('forfeited_deposits')) markManualStage(st, KEY.forfeit(ref));
       }

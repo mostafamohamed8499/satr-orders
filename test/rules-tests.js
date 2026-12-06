@@ -777,6 +777,25 @@ module.exports = async function rulesTests(test) {
     eq(L.credit('sales_revenue'), 1200);
   });
 
+  await test('§4 R3: a delivery entered by hand in another shape (no discount line) is not reported as «الأوردر اتغيّر»', () => {
+    const m = (k, d, c) => ({ account: { key: k }, debit: String(d), credit: String(c), orderRef: '1001' });
+    const L = new MiniLedger();
+    L.sync(depositOrder(), ctx());
+    const deliveredO = (over = {}) => depositOrder({ total: 1170, tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
+    L.sync(deliveredO({ manualPosting: true }), ctx({ today: '2027-01-12' }));
+    L.post({ entryDate: '2027-01-12', description: 'تسليم #1001 يدوي', sourceType: 'manual', idempotencyKey: 'app:m-1001',
+      lines: [m('customer_deposits', 400, 0), m('courier_receivable', 770, 0), m('sales_revenue', 0, 1100), m('shipping_income', 0, 70)] });
+    for (const day of ['2027-01-14', '2027-01-15']) {
+      const p = L.sync(deliveredO(), ctx({ today: day }));
+      assert.deepStrictEqual(p.reviews, [], day);
+    }
+    // An automatic delivery is still compared.
+    const L2 = new MiniLedger();
+    L2.sync(depositOrder(), ctx());
+    L2.sync(deliveredO(), ctx({ today: '2027-01-12' }));
+    assert.deepStrictEqual(L2.sync(deliveredO({ total: 1120 }), ctx({ today: '2027-01-13' })).reviews.map((r) => r.key), ['order:1001:changed']);
+  });
+
   await test('§4 «اعكس وهسجّله بإيدي»: an order marked satr.manual_posting gets no entry and no review until the mark is removed', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
