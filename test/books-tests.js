@@ -450,7 +450,7 @@ module.exports = async function booksTests(test) {
         async lineItemCosts(ids) { return new Map(ids.map((id) => [id, [{ variantId: 'v600', unitCost: null }]])); },
         async manualPostingFlags(ids) { asked.push(...ids); if (down) throw new Error('Shopify down'); return new Map(ids.map((id) => [id, flag])); },
       };
-      const b9 = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books9-')), now: clock, getShopify: () => shop9 });
+      const b9 = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-books9-')), now: clock, getShopify: () => shop9, retryDelayMs: 0 });
       const k = async () => (await keys()).filter((x) => x.startsWith('order:1050:'));
       assert.strictEqual((await b9.postOrders()).queued, 0, 'marked manual on Shopify: nothing posted');
       assert.deepStrictEqual(asked, ['gid://shopify/Order/1050'], 'asked Shopify for the order about to be posted');
@@ -458,9 +458,29 @@ module.exports = async function booksTests(test) {
       flag = false;
       down = true;
       assert.strictEqual((await b9.postOrders()).queued, 0, 'Shopify unreadable: the order waits for the next sync');
+      // M4: never silent — «محتاج مراجعة» says why, with Shopify's error.
+      assert.deepStrictEqual(b9.listReviews().filter((r) => String(r.orderId) === '1050').map((r) => [r.key, r.error]), [['order:1050:shopify_unread', 'Shopify down']]);
       down = false;
       assert.strictEqual((await b9.postOrders()).queued, 1, 'confirmed not manual: the deposit posts');
       assert.deepStrictEqual(await k(), ['order:1050:deposit:1']);
+      assert.ok(!b9.listReviews().some((r) => String(r.orderId) === '1050'), 'the review clears once Shopify answers');
+    });
+
+    await test('books e2e: M4 — a failed Shopify read is retried once; an order gone from Shopify waits with «محتاج مراجعة»', async () => {
+      const o = order1001({ id: 'gid://shopify/Order/1051', legacyId: '1051', name: '#1051', createdAt: '2026-11-02T10:00:00Z', manualPosting: false });
+      let fails = 1;
+      let gone = false;
+      const shopM = {
+        async lineItemCosts(ids) { return new Map(ids.map((id) => [id, [{ variantId: 'v600', unitCost: null }]])); },
+        async manualPostingFlags(ids) { if (fails-- > 0) throw new Error('Throttled'); return new Map(gone ? [] : ids.map((id) => [id, false])); },
+      };
+      const bm = new Books({ accounting: acct, getOrders: () => [o], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-booksM4-')), now: clock, getShopify: () => shopM, retryDelayMs: 0 });
+      assert.strictEqual((await bm.postOrders()).queued, 1, 'throttled once, read on the retry: the deposit posts in the same sync');
+      const o2 = { ...o, id: 'gid://shopify/Order/1052', legacyId: '1052', name: '#1052' };
+      gone = true;
+      const bg = new Books({ accounting: acct, getOrders: () => [o2], userData: fs.mkdtempSync(path.join(os.tmpdir(), 'satr-booksM4b-')), now: clock, getShopify: () => shopM, retryDelayMs: 0 });
+      assert.strictEqual((await bg.postOrders()).queued, 0);
+      assert.deepStrictEqual(bg.listReviews().map((r) => r.key), ['order:1052:shopify_missing']);
     });
 
     await test('books e2e: F4 — one sync posts a new delivered order\'s deposit, then (second pass, after the queue is sent) its delivery', async () => {

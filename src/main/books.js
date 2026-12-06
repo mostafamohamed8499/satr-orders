@@ -84,8 +84,9 @@ const tr = (fn) => { try { return fn(); } catch (e) { throw new Error(t(e.messag
 
 class Books {
   /** accounting: Accounting; getOrders(): the synced orders; userData: folder for the review list. */
-  constructor({ accounting, getOrders, userData, now, getShopify, refreshOrder }) {
+  constructor({ accounting, getOrders, userData, now, getShopify, refreshOrder, retryDelayMs }) {
     this.acct = accounting;
+    this.retryDelayMs = retryDelayMs == null ? 2000 : retryDelayMs; // before the second Shopify read (throttle, blip)
     this.refreshOrder = refreshOrder || (async () => null);
     this.getOrders = getOrders || (() => []);
     this.getShopify = getShopify || (() => null);
@@ -343,7 +344,9 @@ class Books {
           for (let { o, p } of plans) {
             if (fresh.has(o.id)) {
               const manual = fresh.get(o.id);
-              if (manual === null) p = { ...p, entries: [], deferred: false };
+              // Never dropped silently (M4): the order posts nothing now, shows why in «محتاج مراجعة»,
+              // and is planned again on the next sync.
+              if (manual === null) p = { ...p, entries: [], deferred: false, reviews: [this.unreadReview(o, fresh.reasons.get(o.id))] };
               else if (manual !== o.manualPosting) p = R.planOrder({ ...o, manualPosting: manual }, stateOf(o), ctx);
             }
             for (const e of p.entries) { this.acct.enqueue(e, `${e.description}`); n++; }
@@ -374,13 +377,30 @@ class Books {
    */
   async freshManualFlags(orders) {
     const out = new Map();
+    out.reasons = new Map(); // order id → { missing } or { error } for each null
     if (!orders.length) return out;
     const shop = this.getShopify();
     if (!shop) { for (const o of orders) out.set(o.id, !!o.manualPosting); return out; }
     let got = null;
-    try { got = await shop.manualPostingFlags(orders.map((o) => o.id)); } catch { got = null; }
-    for (const o of orders) out.set(o.id, got && got.has(o.id) ? got.get(o.id) : null);
+    let error = '';
+    for (let attempt = 0; attempt < 2 && !got; attempt++) {
+      if (attempt && this.retryDelayMs) await new Promise((r) => setTimeout(r, this.retryDelayMs));
+      try { got = await shop.manualPostingFlags(orders.map((o) => o.id)); } catch (e) { error = String((e && e.message) || e).slice(0, 200); }
+    }
+    for (const o of orders) {
+      if (got && got.has(o.id)) { out.set(o.id, got.get(o.id)); continue; }
+      out.set(o.id, null);
+      out.reasons.set(o.id, got ? { missing: true } : { error });
+    }
     return out;
+  }
+
+  /** «محتاج مراجعة» for an order whose satr.manual_posting couldn't be read: it waits, nothing is lost. */
+  unreadReview(o, why = {}) {
+    const id = String(o.legacyId);
+    return why.missing
+      ? { key: `order:${id}:shopify_missing`, reason: 'الأوردر مش لاقيه على Shopify (اتمسح؟): مفيش قيود ليه لحد ما يرجع', order: o.name, orderId: id }
+      : { key: `order:${id}:shopify_unread`, reason: 'مقدرتش أقرا علامة «قيوده يدوي» من Shopify: الأوردر مستني وهيتعاد في المزامنة الجاية', order: o.name, orderId: id, error: why.error || '' };
   }
 
   /**

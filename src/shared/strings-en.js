@@ -806,6 +806,8 @@
     'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّله بإيدك': 'The order was partly paid online or partly refunded: enter it by hand',
     'العربون قلّ عن العربون الافتتاحي': 'The deposit went below the opening deposit',
     'رقم الأوردر (لو القيد بتاع أوردر)': 'Order number (if the entry is for an order)',
+    'الأوردر مش لاقيه على Shopify (اتمسح؟): مفيش قيود ليه لحد ما يرجع': 'Order not found on Shopify (deleted?): no entries for it until it is back',
+    'مقدرتش أقرا علامة «قيوده يدوي» من Shopify: الأوردر مستني وهيتعاد في المزامنة الجاية': 'Could not read the «posted by hand» mark from Shopify: the order waits and is tried again on the next sync',
     'قيد الأوردر ده اتعكس ومتعادش: سجّله بإيدك وحط رقم الأوردر في القيد': 'This order\'s entry was reversed and not posted again: post it by hand with the order number on the entry',
     'قيد الأوردر ده اتعكس، ومستني تأكيد من Shopify إنه مش «قيوده يدوي» قبل ما يتعاد': 'This order\'s entry was reversed; waiting for Shopify to confirm the order is not «posted by hand» before posting it again',
     'العربون على الأوردر مختلف عن العربون الافتتاحي وتاريخه قبل بداية الدفاتر: صحّح الأرصدة الافتتاحية أو سجّله بإيدك': 'The order\'s deposit differs from its opening deposit and is dated before the books start: fix the opening balances or enter it by hand',
