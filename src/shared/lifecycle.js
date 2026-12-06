@@ -417,7 +417,12 @@
     // Only the orders really marked count (N8): a picked order Shopify refused is settled on a later
     // import, with its own share of the transfer, so this one must not carry it.
     const settled = picked.filter((m) => done.has(m.orderName));
-    const returnsOnly = st.matches.filter((m) => !st.picked.has(m.line) && n(m.returnFee));
+    // Return fees of lines that settle no order are deducted from the transfer once, so they go with
+    // the statement's first import only: one where every order that could be settled is picked. A
+    // re-import (some orders already settled, or left out) carries none of them again (M3).
+    const settleable = st.matches.filter((m) => m.status === 'matched' || m.status === 'diff' || m.status === 'settled');
+    const firstImport = settleable.every((m) => st.picked.has(m.line));
+    const returnsOnly = firstImport ? st.matches.filter((m) => !st.picked.has(m.line) && n(m.returnFee)) : [];
     const sum = (rows, f) => r2(rows.reduce((s, m) => s + n(m[f]), 0));
     const fees = { shippingFees: sum(settled, 'shippingFee'), codFees: sum(settled, 'codFee'), returnFees: r2(sum(settled, 'returnFee') + sum(returnsOnly, 'returnFee')) };
     const lines = settled.map((m) => ({ orderId: m.orderId, collected: n(m.collected), fees: n(m.shippingFee) + n(m.codFee) + n(m.returnFee) }));
@@ -432,6 +437,8 @@
       received: Math.max(0, received),
       diffs: settled.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
       lines,
+      // Shown, never dropped silently: return fees this import leaves out (not the first import).
+      skippedReturnFees: firstImport ? 0 : sum(st.matches.filter((m) => !st.picked.has(m.line)), 'returnFee'),
     };
   }
 

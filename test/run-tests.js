@@ -606,6 +606,19 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(LC.statementBooks(st, []), null, 'picked but none marked: nothing for the books yet');
   });
 
+  await test('statement → books: return fees of a statement go with its first import only; a re-import shows what it leaves out (M3)', () => {
+    const m = (line, name, collected, over = {}) => ({ line, orderId: `o${line}`, orderName: name, collected, expected: collected, shippingFee: 0, codFee: 0, returnFee: 0, diff: 0, status: 'matched', ...over });
+    const rows = [m(1, '#A', 500, { shippingFee: 40 }), m(2, '#B', 370, { shippingFee: 34 }), m(3, '#R', 0, { returnFee: 65, status: 'blocked' })];
+    const first = LC.statementBooks({ feeColumns: true, picked: new Set([1, 2]), matches: rows }, ['#A']);
+    assert.deepStrictEqual([first.received, first.returnFees, first.skippedReturnFees], [395, 65, 0]);
+    // Real re-import: #A now «اتحصّل قبل كده», #B picked again.
+    const again = LC.statementBooks({ feeColumns: true, picked: new Set([2]), matches: [{ ...rows[0], status: 'settled' }, rows[1], rows[2]] }, ['#B']);
+    assert.deepStrictEqual([again.received, again.returnFees, again.skippedReturnFees], [336, 0, 65]);
+    assert.strictEqual(first.received + again.received, 731, 'the bank gets the whole transfer');
+    // An all-returns statement (nothing to settle): its fees, once.
+    assert.strictEqual(LC.statementBooks({ feeColumns: true, picked: new Set(), matches: [rows[2]] }, []).returnFees, 65);
+  });
+
   await test('states move only forward and in order; cancelled orders are blocked', () => {
     const unshipped = base({ tags: ['deposit-200'] });
     const shipped = base({ tags: ['deposit-200', 'shipped'] });
