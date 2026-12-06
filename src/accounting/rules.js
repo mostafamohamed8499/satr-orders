@@ -930,6 +930,10 @@ function orderStates(entries) {
       if (e.source_type === 'order_delivered' && e.status !== 'reversed') st.delivered = { sales, shipping: ship, discount: disc };
       if (e.source_type === 'manual' && e.status !== 'reversed') {
         const has = (key) => e.lines.some((l) => String(l.order_ref) === String(ref) && l.account_key === key);
+        // A delivery or forfeit entered by hand clears the deposits it debits, like the automatic one (R2).
+        if (has('sales_revenue') || has('forfeited_deposits')) {
+          for (const l of e.lines) if (String(l.order_ref) === String(ref) && l.account_key === 'customer_deposits') st.cleared = st.cleared.plus(l.debit);
+        }
         if (has('sales_revenue')) { markManualStage(st, KEY.delivered(ref)); if (!st.delivered) st.delivered = { sales, shipping: ship, discount: disc }; }
         if (has('cogs')) markManualStage(st, KEY.cogs(ref));
         if (has('forfeited_deposits')) markManualStage(st, KEY.forfeit(ref));

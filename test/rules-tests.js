@@ -761,6 +761,22 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual(L2.sync(deliveredO(), ctx({ today: '2027-01-14' })).entries.map((e) => e.idempotencyKey), ['order:1001:delivered', 'order:1001:cogs']);
   });
 
+  await test('§4 R2: a deposit raised while the order was marked, with the delivery entered by hand, posts the extra when the mark is removed', () => {
+    const m = (k, d, c) => ({ account: { key: k }, debit: String(d), credit: String(c), orderRef: '1001' });
+    const L = new MiniLedger();
+    L.sync(depositOrder(), ctx());
+    L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:deposit:1').id); // «هسجّله بإيدي»
+    L.post({ entryDate: '2027-01-08', description: 'عربون #1001', sourceType: 'manual', idempotencyKey: 'app:d-1001', lines: [m('cash', 400, 0), m('customer_deposits', 0, 400)] });
+    const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-600', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
+    assert.deepStrictEqual(L.sync(deliveredO({ manualPosting: true }), ctx({ today: '2027-01-12' })).entries, []);
+    L.post({ entryDate: '2027-01-12', description: 'تسليم #1001 يدوي', sourceType: 'manual', idempotencyKey: 'app:m-1001',
+      lines: [m('customer_deposits', 600, 0), m('courier_receivable', 670, 0), m('sales_revenue', 0, 1200), m('shipping_income', 0, 70)] });
+    const p = L.sync(deliveredO(), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual([p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), p.reviews], [[['order:1001:deposit:2', ['Cr customer_deposits 200', 'Dr vodafone_cash 200']], ['order:1001:cogs', ['Cr inventory 500', 'Dr cogs 500']]], []]);
+    eq(L.credit('customer_deposits', '1001'), 0);
+    eq(L.credit('sales_revenue'), 1200);
+  });
+
   await test('§4 «اعكس وهسجّله بإيدي»: an order marked satr.manual_posting gets no entry and no review until the mark is removed', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
