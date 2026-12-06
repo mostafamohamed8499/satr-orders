@@ -372,16 +372,17 @@ function planOrder(o, ledger = emptyState(), ctx) {
     reviews.push(review(rk('deposit_below_moved'), 'العربون على الأوردر أقل من العربون اللي اتنقل له من الأوردر القديم: صحّح التاج للعربون الكلي', { order: f.name, orderId: f.id }));
   } else if (!f.paid && !live(KEY.paid) && !diff.isZero() && !movedNoTag) {
     const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
-    // The deposit entry was reversed («اعكس وأعد الحساب», §4) while the tag is still what the
-    // delivery, forfeit or refund took out of «عرابين»: the tag did not change, so it is re-posted
-    // from the books like any deposit (N1, N2). A tag that really changed afterwards still goes to review.
-    const reposting = diff.gt(0) && closedOut && f.deposit.equals(st.cleared);
+    // A deposit entry — or a deposit CORRECTION (M2) — was reversed («اعكس وأعد الحساب», §4) while
+    // the tag is still what the delivery, forfeit or refund took out of «عرابين»: the tag did not
+    // change, so the difference is re-posted from the books like any deposit (N1, N2). A tag that
+    // really changed afterwards still goes to review.
+    const reposting = closedOut && f.deposit.equals(st.cleared);
     if (diff.gt(0) && live(KEY.delivered) && !reposting) {
       reviews.push(review(rk('deposit_after_delivery'), 'العربون اتضاف أو زاد بعد ما الأوردر اتسجّل إنه اتسلّم', { order: f.name, orderId: f.id }));
     } else if (diff.gt(0) && closedOut && !reposting) {
       // Raised after the forfeit or the refund (F7): posting it would leave it in «عرابين» for good.
       reviews.push(review(rk('deposit_after_close'), 'العربون زاد بعد ما الأوردر اترفض أو اتلغى أو العربون رجع للعميلة', { order: f.name, orderId: f.id }));
-    } else if (diff.lt(0) && closedOut) {
+    } else if (diff.lt(0) && closedOut && !reposting) {
       reviews.push(review(rk('deposit_lowered_late'), 'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض', { order: f.name, orderId: f.id }));
     } else if (diff.lt(0) && live(KEY.openingDeposit)) {
       reviews.push(review(rk('deposit_below_opening'), 'العربون قلّ عن العربون الافتتاحي', { order: f.name, orderId: f.id }));

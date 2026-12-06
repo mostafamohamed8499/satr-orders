@@ -687,6 +687,22 @@ module.exports = async function rulesTests(test) {
     eq(L7.credit('sales_revenue'), 1200);
   });
 
+  await test('§4 M2: «اعكس وأعد الحساب» on a deposit CORRECTION of a delivered order re-posts the correction to the same wallet', () => {
+    const L = new MiniLedger();
+    L.sync(depositOrder({ tags: ['deposit-1000'] }), ctx());
+    L.sync(depositOrder(), ctx());
+    const deliveredO = depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' });
+    L.sync(deliveredO, ctx({ today: '2027-01-12' }));
+    L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:deposit:2').id, true);
+    const p = L.sync(deliveredO, ctx({ today: '2027-01-13' }));
+    assert.deepStrictEqual([p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), p.reviews], [[['order:1001:deposit:3', ['Cr vodafone_cash 600', 'Dr customer_deposits 600']]], []]);
+    eq(L.credit('customer_deposits', '1001'), 0);
+    eq(L.bal('vodafone_cash'), 400);
+    // The tag really lowered after the delivery is still a review, not a correction.
+    const q = L.sync(depositOrder({ tags: ['deposit-300', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx({ today: '2027-01-14' }));
+    assert.deepStrictEqual([q.entries, q.reviews.map((r) => r.key)], [[], ['order:1001:deposit_lowered_late']]);
+  });
+
   await test('§4 M1: a stage entered by hand with «رقم الأوردر» counts as done when «قيوده يدوي» is removed; the stages with no entry still post', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
