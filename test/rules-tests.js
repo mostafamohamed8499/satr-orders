@@ -494,7 +494,7 @@ module.exports = async function rulesTests(test) {
     const L3 = new MiniLedger();
     L3.sync(o(200, 'vodafone_cash'), ctx());
     L3.sync(o(500, 'bank'), ctx());
-    L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1001:deposit:2').id);
+    L3.reverse(L3.entries.find((e) => e.idempotency_key === 'order:1001:deposit:2').id, true);
     p = L3.sync(o(500, 'bank'), ctx());
     assert.deepStrictEqual(p.entries.map((e) => [e.idempotencyKey, lineSet(e)]), [['order:1001:deposit:3', ['Cr customer_deposits 300', 'Dr bank 300']]]);
     p = L3.sync(o(150, 'cash'), ctx());
@@ -705,6 +705,23 @@ module.exports = async function rulesTests(test) {
     // The tag really lowered after the delivery is still a review, not a correction.
     const q = L.sync(depositOrder({ tags: ['deposit-300', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }), ctx({ today: '2027-01-14' }));
     assert.deepStrictEqual([q.entries, q.reviews.map((r) => r.key)], [[], ['order:1001:deposit_lowered_late']]);
+  });
+
+  await test('§4 R1: a deposit correction reversed «هسجّله بإيدي» and entered by hand is never taken back again automatically (delivered or not)', () => {
+    const m = (k, d, c) => ({ account: { key: k }, debit: String(d), credit: String(c), orderRef: '1001' });
+    for (const delivered of [true, false]) {
+      const L = new MiniLedger();
+      L.sync(depositOrder({ tags: ['deposit-1000'] }), ctx());
+      L.sync(depositOrder(), ctx());
+      const o = delivered ? depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z' }) : depositOrder();
+      if (delivered) L.sync(o, ctx({ today: '2027-01-12' }));
+      L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:deposit:2').id); // wrong wallet: «هسجّله بإيدي»
+      L.post({ entryDate: '2027-01-13', description: 'تصحيح عربون #1001', sourceType: 'manual', idempotencyKey: 'app:c-1001', lines: [m('customer_deposits', 600, 0), m('cash', 0, 600)] });
+      const p = L.sync(o, ctx({ today: '2027-01-14' }));
+      assert.deepStrictEqual([p.entries, p.reviews.map((r) => r.key)], [[], ['order:1001:deposit_lowered_by_hand']], delivered ? 'delivered' : 'not delivered');
+      eq(L.bal('vodafone_cash'), 1000);
+      eq(L.bal('cash'), -600);
+    }
   });
 
   await test('س7 M5: a mistaken «رجّعت العربون» reversed → the refused order\'s deposit is forfeited again (forfeit#2)', () => {

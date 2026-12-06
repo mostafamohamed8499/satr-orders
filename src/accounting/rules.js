@@ -240,8 +240,9 @@ function moneyTimes(price, qty) {
  * recompute: ids of reversed entries whose reversal was «اعكس وأعد الحساب» (its key is
  *   'reversal:<id>:recompute'): only those events are posted again (#2, #3…) (§4, N3).
  * manualPosted: a live manual entry («قيد يدوي» with the order number) carries this order.
+ * depositsReversed: ids of the order's reversed deposit entries (posted or queued).
  */
-const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, cleared: ZERO, depositCount: 0, delivered: null, entries: new Map(), recompute: new Set(), manualPosted: false });
+const emptyState = () => ({ keys: new Set(), slots: new Map(), depositWallets: new Map(), seq: 0, prepaid: ZERO, credited: ZERO, moved: ZERO, cleared: ZERO, depositCount: 0, delivered: null, entries: new Map(), recompute: new Set(), manualPosted: false, depositsReversed: new Set() });
 const RECOMPUTE_KEY = /^reversal:(.+):recompute$/;
 
 /** Entries that close an order's deposits (delivery, forfeit, refund): what they took out counts in st.cleared. */
@@ -279,6 +280,7 @@ function planOrder(o, ledger = emptyState(), ctx) {
     slots: new Map([...(ledger.slots || new Map())].map(([k, v]) => [k, { ...v }])),
     depositWallets: new Map([...(ledger.depositWallets || new Map())].map(([k, v]) => [k, { ...v }])),
     recompute: ledger.recompute || new Set(),
+    depositsReversed: ledger.depositsReversed || new Set(),
   };
   const entries = [];
   const reviews = [];
@@ -373,6 +375,11 @@ function planOrder(o, ledger = emptyState(), ctx) {
   // correction of the new part (س1), back to the wallet it was recorded in (N4).
   if (!f.paid && !live(KEY.paid) && diff.lt(0) && st.moved.gt(0) && !movedNoTag && f.deposit.lt(st.moved)) {
     reviews.push(review(rk('deposit_below_moved'), 'العربون على الأوردر أقل من العربون اللي اتنقل له من الأوردر القديم: صحّح التاج للعربون الكلي', { order: f.name, orderId: f.id }));
+  } else if (!f.paid && !live(KEY.paid) && !diff.isZero() && !movedNoTag && diff.lt(0) && [...st.depositsReversed].some((id) => !st.recompute.has(id))) {
+    // A deposit entry reversed with «اعكس وهسجّله بإيدي» was re-entered by hand (§4): a correction
+    // entered by hand (Dr «عرابين») is not seen as one, so a lowered tag is never taken back again
+    // automatically — it would be taken twice.
+    reviews.push(review(rk('deposit_lowered_by_hand'), 'عربون الأوردر ده اتعكس واتسجّل بإيدك: لو العربون قلّ، سجّل التصحيح بإيدك', { order: f.name, orderId: f.id }));
   } else if (!f.paid && !live(KEY.paid) && !diff.isZero() && !movedNoTag) {
     const closedOut = [KEY.delivered, KEY.forfeit, KEY.refund].some(live);
     // A deposit entry — or a deposit CORRECTION (M2) — was reversed («اعكس وأعد الحساب», §4) while
@@ -907,6 +914,7 @@ function orderStates(entries) {
       if (e.source_type === 'manual' && e.status !== 'reversed') st.manualPosted = true;
       if (e.idempotency_key && !marked) { st.keys.add(e.idempotency_key); st.entries.set(e.idempotency_key, { id: e.id, status: e.status }); addSlot(st, e.idempotency_key, e.status); }
       if (e.source_type === 'order_deposit') st.depositCount++;
+      if (e.source_type === 'order_deposit' && e.status === 'reversed') st.depositsReversed.add(String(e.id));
       let sales = ZERO; let ship = ZERO; let disc = ZERO;
       for (const l of e.lines) {
         if (String(l.order_ref) !== String(ref)) continue;

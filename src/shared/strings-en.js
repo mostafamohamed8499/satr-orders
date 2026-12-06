@@ -803,6 +803,7 @@
     'العربون أكبر من إجمالي الأوردر ({total})': 'The deposit is more than the order total ({total})',
     'شيل تاج العربون القديم': 'Removing the old deposit tag',
     'العربون قلّ بعد ما الأوردر اتسجّل إنه اتسلّم أو اترفض': 'The deposit went down after the order was recorded as delivered or refused',
+    'عربون الأوردر ده اتعكس واتسجّل بإيدك: لو العربون قلّ، سجّل التصحيح بإيدك': 'This order\'s deposit was reversed and entered by hand: if the deposit went down, post the correction by hand',
     'الأوردر مدفوع جزء أونلاين أو اترجّع جزء من فلوسه: سجّله بإيدك': 'The order was partly paid online or partly refunded: enter it by hand',
     'العربون قلّ عن العربون الافتتاحي': 'The deposit went below the opening deposit',
     'رقم الأوردر (لو القيد بتاع أوردر)': 'Order number (if the entry is for an order)',
