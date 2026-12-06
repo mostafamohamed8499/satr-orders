@@ -647,7 +647,8 @@ class Books {
     const forfeit = entries.find((e) => e.idempotency_key && R.keyBase(e.idempotency_key) === R.KEY.forfeit(o.legacyId) && e.status === 'posted');
     if (forfeit) {
       if (String(forfeit.id).startsWith('queued:')) throw new Error(t('استنى لما الحسابات تتبعت الأول وبعدين جرّب تاني'));
-      this.acct.enqueueReverse(forfeit.id, day, 'رجوع العربون للعميلة', `عكس مصادرة ${o.name}`);
+      // Marked «أعد الحساب»: if this refund is reversed later, the forfeit comes back (M5).
+      this.acct.enqueueReverse(forfeit.id, day, 'رجوع العربون للعميلة', `عكس مصادرة ${o.name}`, true);
       held = held.plus(forfeitAmount(forfeit, o.legacyId));
     }
     if (!held.gt(0)) throw new Error(t('مفيش عربون متسجّل للأوردر ده'));

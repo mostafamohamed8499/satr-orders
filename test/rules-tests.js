@@ -703,6 +703,23 @@ module.exports = async function rulesTests(test) {
     assert.deepStrictEqual([q.entries, q.reviews.map((r) => r.key)], [[], ['order:1001:deposit_lowered_late']]);
   });
 
+  await test('س7 M5: a mistaken «رجّعت العربون» reversed → the refused order\'s deposit is forfeited again (forfeit#2)', () => {
+    const refused = depositOrder({ tags: ['deposit-400', 'shipped', 'returned'], returnReason: 'refused', returnedAt: '2027-01-09T10:00:00Z' });
+    for (const marked of [false, true]) { // books.refund marks the forfeit's reversal «أعد الحساب» since 2.0.5; older ones are not
+      const L = new MiniLedger();
+      L.sync(depositOrder(), ctx());
+      L.sync(refused, ctx());
+      L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:forfeit').id, marked);
+      L.post(R.refundDraft({ id: '1001', name: '#1001', amount: '400', wallet: 'vodafone_cash', day: '2027-01-10' }));
+      assert.deepStrictEqual(L.sync(refused, ctx()).entries, [], 'refund live: nothing');
+      L.reverse(L.entries.find((e) => e.idempotency_key === 'order:1001:refund').id, true);
+      const p = L.sync(refused, ctx());
+      assert.deepStrictEqual([p.entries.map((e) => e.idempotencyKey), p.reviews], [['order:1001:forfeit#2'], []]);
+      eq(L.credit('customer_deposits', '1001'), 0);
+      eq(L.credit('forfeited_deposits'), 400);
+    }
+  });
+
   await test('§4 M1: a stage entered by hand with «رقم الأوردر» counts as done when «قيوده يدوي» is removed; the stages with no entry still post', () => {
     const L = new MiniLedger();
     const deliveredO = (over = {}) => depositOrder({ tags: ['deposit-400', 'shipped', 'delivered'], deliveredAt: '2027-01-12T09:00:00Z', ...over });
