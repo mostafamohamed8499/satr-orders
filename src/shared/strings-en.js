@@ -809,7 +809,7 @@
     'رقم الأوردر (لو القيد بتاع أوردر)': 'Order number (if the entry is for an order)',
     'الأوردر مش لاقيه على Shopify (اتمسح؟): مفيش قيود ليه لحد ما يرجع': 'Order not found on Shopify (deleted?): no entries for it until it is back',
     'مقدرتش أقرا علامة «قيوده يدوي» من Shopify: الأوردر مستني وهيتعاد في المزامنة الجاية': 'Could not read the «posted by hand» mark from Shopify: the order waits and is tried again on the next sync',
-    'رسوم مرتجعات {amount} في الكشف ده مش هتتسجّل هنا: بتتسجّل مرة واحدة مع أول استيراد للكشف وكل أوردراته متعلّمة. لو متسجّلتش قبل كده، سجّلها بقيد يدوي.': 'Return fees of {amount} in this statement are not posted here: they are posted once, with the statement\'s first import with all its orders picked. If they were never posted, post them with a manual entry.',
+    'رسوم مرتجعات {amount} في الكشف ده مش هتتسجّل كده: بتتسجّل مع أول استيراد للكشف لما كل الأوردرات «متطابق» تكون متعلّمة. علّمهم كلهم، أو سجّلها بقيد يدوي.': 'Return fees of {amount} in this statement are not posted this way: they are posted with the statement\'s first import when every «matched» order is picked. Pick them all, or post the fees with a manual entry.',
     'اتسلّم ولسه ما اتحوّلش (راجعه مع كشف بلاك هورس): {list}': 'Delivered, not transferred yet (check against the Black Horse statement): {list}',
     'قيد الأوردر ده اتعكس ومتعادش: سجّله بإيدك وحط رقم الأوردر في القيد': 'This order\'s entry was reversed and not posted again: post it by hand with the order number on the entry',
     'قيد الأوردر ده اتعكس، ومستني تأكيد من Shopify إنه مش «قيوده يدوي» قبل ما يتعاد': 'This order\'s entry was reversed; waiting for Shopify to confirm the order is not «posted by hand» before posting it again',

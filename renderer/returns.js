@@ -364,7 +364,7 @@ function renderStatement() {
         ${st.errors.length ? `<span class="chip bad">${t('سطور فيها مبالغ مش مفهومة: {lines}', { lines: st.errors.map((e) => e.line).join(LIST_SEP) })}</span>` : ''}
       </div>
       <p class="hint">${t('الأوردرات المتطابقة متعلّمة. المبلغ المختلف مش متعلّم: راجعه وعلّمه لو تمام. الأوردر اللي لسه متعلّم «تم الشحن» بس هيتعلّم «اتسلّم» الأول.')}</p>
-      ${preview && preview.skippedReturnFees > 0 && booksOn() ? `<p class="hint warn">${t('رسوم مرتجعات {amount} في الكشف ده مش هتتسجّل هنا: بتتسجّل مرة واحدة مع أول استيراد للكشف وكل أوردراته متعلّمة. لو متسجّلتش قبل كده، سجّلها بقيد يدوي.', { amount: esc(uiMoney(preview.skippedReturnFees)) })}</p>` : ''}
+      ${preview && preview.skippedReturnFees > 0 && booksOn() ? `<p class="hint warn">${t('رسوم مرتجعات {amount} في الكشف ده مش هتتسجّل كده: بتتسجّل مع أول استيراد للكشف لما كل الأوردرات «متطابق» تكون متعلّمة. علّمهم كلهم، أو سجّلها بقيد يدوي.', { amount: esc(uiMoney(preview.skippedReturnFees)) })}</p>` : ''}
     </div>
     <div class="tablewrap">
       <table class="orders statementtbl">

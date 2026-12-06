@@ -418,10 +418,11 @@
     // import, with its own share of the transfer, so this one must not carry it.
     const settled = picked.filter((m) => done.has(m.orderName));
     // Return fees of lines that settle no order are deducted from the transfer once, so they go with
-    // the statement's first import only: one where every order that could be settled is picked. A
-    // re-import (some orders already settled, or left out) carries none of them again (M3).
-    const settleable = st.matches.filter((m) => m.status === 'matched' || m.status === 'diff' || m.status === 'settled');
-    const firstImport = settleable.every((m) => st.picked.has(m.line));
+    // the statement's first import only: no order of it settled yet, every «متطابق» one picked (a line
+    // whose amount differs may wait to be checked, R4). A re-import (some orders already settled, or
+    // a matched one left out) carries none of them again (M3).
+    const anySettled = st.matches.some((m) => m.status === 'settled');
+    const firstImport = !anySettled && st.matches.filter((m) => m.status === 'matched').every((m) => st.picked.has(m.line));
     const returnsOnly = firstImport ? st.matches.filter((m) => !st.picked.has(m.line) && n(m.returnFee)) : [];
     const sum = (rows, f) => r2(rows.reduce((s, m) => s + n(m[f]), 0));
     const fees = { shippingFees: sum(settled, 'shippingFee'), codFees: sum(settled, 'codFee'), returnFees: r2(sum(settled, 'returnFee') + sum(returnsOnly, 'returnFee')) };
@@ -437,8 +438,9 @@
       received: Math.max(0, received),
       diffs: settled.filter((m) => Math.abs(m.diff || 0) >= 0.01).map((m) => ({ orderId: m.orderId, order: m.orderName, diff: m.diff })),
       lines,
-      // Shown, never dropped silently: return fees this import leaves out (not the first import).
-      skippedReturnFees: firstImport ? 0 : sum(st.matches.filter((m) => !st.picked.has(m.line)), 'returnFee'),
+      // Shown, never dropped silently: return fees a first import leaves out (a matched order unpicked).
+      // Once an order of the statement is settled, its first import already carried them.
+      skippedReturnFees: firstImport || anySettled ? 0 : sum(st.matches.filter((m) => !st.picked.has(m.line)), 'returnFee'),
     };
   }
 

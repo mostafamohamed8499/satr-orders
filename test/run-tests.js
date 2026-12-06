@@ -613,10 +613,21 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual([first.received, first.returnFees, first.skippedReturnFees], [395, 65, 0]);
     // Real re-import: #A now «اتحصّل قبل كده», #B picked again.
     const again = LC.statementBooks({ feeColumns: true, picked: new Set([2]), matches: [{ ...rows[0], status: 'settled' }, rows[1], rows[2]] }, ['#B']);
-    assert.deepStrictEqual([again.received, again.returnFees, again.skippedReturnFees], [336, 0, 65]);
+    assert.deepStrictEqual([again.received, again.returnFees, again.skippedReturnFees], [336, 0, 0], 'already carried by the first import');
     assert.strictEqual(first.received + again.received, 731, 'the bank gets the whole transfer');
     // An all-returns statement (nothing to settle): its fees, once.
     assert.strictEqual(LC.statementBooks({ feeColumns: true, picked: new Set(), matches: [rows[2]] }, []).returnFees, 65);
+  });
+
+  await test('statement → books R4: a line whose amount differs left unpicked on the first import does not stop the return fees; a matched one left out does, with the warning', () => {
+    const m = (line, name, collected, over = {}) => ({ line, orderId: `o${line}`, orderName: name, collected, expected: collected, shippingFee: 0, codFee: 0, returnFee: 0, diff: 0, status: 'matched', ...over });
+    const rows = [m(1, '#A', 500), m(2, '#D', 300, { status: 'diff', diff: 20 }), m(3, '#R', 0, { returnFee: 65, status: 'blocked' })];
+    const first = LC.statementBooks({ feeColumns: true, picked: new Set([1]), matches: rows }, ['#A']);
+    assert.deepStrictEqual([first.returnFees, first.skippedReturnFees], [65, 0]);
+    const second = LC.statementBooks({ feeColumns: true, picked: new Set([2]), matches: [{ ...rows[0], status: 'settled' }, rows[1], rows[2]] }, ['#D']);
+    assert.deepStrictEqual([second.returnFees, second.skippedReturnFees], [0, 0]);
+    const leftOut = LC.statementBooks({ feeColumns: true, picked: new Set([2]), matches: rows }, ['#D']);
+    assert.deepStrictEqual([leftOut.returnFees, leftOut.skippedReturnFees], [0, 65]);
   });
 
   await test('states move only forward and in order; cancelled orders are blocked', () => {
