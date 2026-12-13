@@ -4,3 +4,4 @@ test/out/
 build.log
 .DS_Store
 supabase/.temp/
+docs/missing-costs.xlsx
