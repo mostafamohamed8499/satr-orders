@@ -560,7 +560,15 @@ async function bkSetup(body) {
     $('#opPrefill').onclick = (e) => busy(e.target, async () => bkOpeningForm(await bk('openingPrefill', $('#opStart').value), o));
     bkOpeningForm(null, o);
   }
-  $('#pdClose').onclick = (e) => { if (confirm(t('تقفل شهر {m}؟', { m: $('#pdMonth').value }))) bkDo(e.target, () => bk('closeMonth', $('#pdMonth').value), t('اتقفل ✓')); };
+  $('#pdClose').onclick = (e) => {
+    const m = $('#pdMonth').value;
+    const blockers = S.closeBlockers(o.reviews, state.orders, m);
+    if (blockers.length) {
+      toast(t('مش هينفع تقفل شهر {m}: أوردرات اتسلّمت ومنتجاتها من غير تكلفة: {orders}. سجّل التكلفة من «تكلفة المنتجات» الأول.', { m, orders: blockers.join(LIST_SEP) }), 'err');
+      return;
+    }
+    if (confirm(t('تقفل شهر {m}؟', { m }))) bkDo(e.target, () => bk('closeMonth', m), t('اتقفل ✓'));
+  };
   $('#pdReopen').onclick = async (e) => {
     const why = await askModal({ title: t('افتح الشهر تاني'), html: field('السبب', '<input id="mWhy" autocomplete="off" />'), read: (m) => { const w = $('#mWhy', m).value.trim(); if (!w) throw new Error('اكتب سبب فتح الشهر'); return w; } });
     if (why) await bkDo(e.target, () => bk('reopenMonth', $('#pdMonth').value, why), t('اتفتح ✓'));

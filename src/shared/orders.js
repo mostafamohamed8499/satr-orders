@@ -302,8 +302,31 @@ ${orders.map((o) => labelPage(o, settings, dateStr)).join('\n')}
     return out;
   }
 
+  /** YYYY-MM of an ISO time in Cairo ('' if it isn't a date). */
+  function cairoMonth(iso) {
+    const d = new Date(iso || '');
+    if (isNaN(d.getTime())) return '';
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit' }).format(d);
+  }
+
+  /**
+   * Orders that stop a month from being closed: an «منتج من غير تكلفة» review (key order:<id>:cost)
+   * for an order delivered in that month or earlier, or whose delivery date isn't known here.
+   * reviews: [{ key, order, orderId }], ordersById: Map id → order, month: 'YYYY-MM'. Returns names.
+   */
+  function closeBlockers(reviews, ordersById, month) {
+    const out = [];
+    for (const r of reviews || []) {
+      if (!/:cost$/.test(String(r.key || ''))) continue;
+      const o = ordersById && ordersById.get ? ordersById.get(r.orderId) : null;
+      const m = cairoMonth(o && o.deliveredAt);
+      if (!m || m <= month) out.push(r.order || (o && o.name) || String(r.orderId || ''));
+    }
+    return [...new Set(out)];
+  }
+
   const api = {
-    STATUS, exportProblems, depositSummary, toLatinDigits, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
+    STATUS, exportProblems, closeBlockers, cairoMonth, depositSummary, toLatinDigits, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
     orderNumber, fullAddress, localPhone, intlPhone, money, whatsappMessage, whatsappUrl,
     code39Modules, code39Html, labelsDocument, isFullyPaid, CODE39,
   };

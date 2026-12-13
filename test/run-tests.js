@@ -469,6 +469,26 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual(O.exportProblems([{ id: 'a', name: '#1', area: AREAS[0], value: '٦١٥' }], new Map([['a', { phone: '٠١٠٠١٢٣٤٥٦٧' }]]), new Set(AREAS)), []);
     assert.strictEqual(A.normalizeArabic('٦ اكتوبر') , A.normalizeArabic('6 اكتوبر'));
   });
+  await test('month close: delivered orders with no product cost block that month and later ones', () => {
+    const reviews = [
+      { key: 'order:1:cost', order: '#1001', orderId: '1' },
+      { key: 'order:2:cost', order: '#1002', orderId: '2' },
+      { key: 'order:3:cost', order: '#1003', orderId: '3' },
+      { key: 'order:4:unbalanced', order: '#1004', orderId: '4' },
+    ];
+    const orders = new Map([
+      ['1', { name: '#1001', deliveredAt: '2027-01-31T22:30:00Z' }], // 1 Feb 00:30 in Cairo
+      ['2', { name: '#1002', deliveredAt: '2027-01-15T10:00:00Z' }],
+      ['4', { name: '#1004', deliveredAt: '2027-01-10T10:00:00Z' }],
+    ]);
+    // #1003 isn't loaded here, so its delivery month is unknown: it blocks too (safer).
+    assert.deepStrictEqual(O.closeBlockers(reviews, orders, '2027-01'), ['#1002', '#1003']);
+    assert.deepStrictEqual(O.closeBlockers(reviews, orders, '2027-02'), ['#1001', '#1002', '#1003']);
+    assert.deepStrictEqual(O.closeBlockers([], orders, '2027-01'), []);
+    assert.deepStrictEqual(O.closeBlockers(undefined, orders, '2027-01'), []);
+    assert.strictEqual(O.cairoMonth('2027-01-31T22:30:00Z'), '2027-02');
+    assert.strictEqual(O.cairoMonth(''), '');
+  });
 
   console.log('\nOrder sync');
   const { OrderSync } = require('../src/main/sync');

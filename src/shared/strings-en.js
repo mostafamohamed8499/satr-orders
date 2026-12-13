@@ -715,6 +715,7 @@
     'رصيد المخزون في الدفاتر دلوقتي: {v}. اكتب قيمة اللي في المخزن فعلاً بالتكلفة والفرق بيتسجّل.': 'Inventory in the books now: {v}. Enter the actual value at cost and the difference is recorded.',
     'سجّل الجرد': 'Record the count',
     'تقفل شهر {m}؟': 'Close {m}?',
+    'مش هينفع تقفل شهر {m}: أوردرات اتسلّمت ومنتجاتها من غير تكلفة: {orders}. سجّل التكلفة من «تكلفة المنتجات» الأول.': 'You can\'t close {m}: delivered orders have products with no cost: {orders}. Enter the costs under «Product costs» first.',
     'اتقفل ✓': 'Closed ✓',
     'اتفتح ✓': 'Reopened ✓',
     'اتحفظ ✓': 'Saved ✓',
