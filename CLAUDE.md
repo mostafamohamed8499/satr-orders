@@ -92,8 +92,10 @@ The public app releases from CI: pushing a `v*` tag in shopify-orders-desk build
 - **`.github/workflows/keep-supabase-awake.yml`** calls the anon `app_ping()` once a day, so the
   free project never pauses.
   - The URL and anon key are the repo secrets `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
-  - GitHub turns scheduled workflows off after 60 days with no commits. If that happens, re-enable
-    it from the Actions tab.
+  - GitHub can turn scheduled workflows off after 60 days with no repo activity. The workflow's
+    last step re-enables itself through the API on every run (`actions: write`), which resets that
+    timer, so it keeps running with no commits. If a run ever shows that step failing, re-enable
+    the workflow from the Actions tab.
 - **The app, while open:**
   - pings Supabase hourly;
   - writes the daily backup;

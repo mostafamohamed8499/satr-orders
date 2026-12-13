@@ -1,6 +1,9 @@
 # Free Supabase projects pause after a week without activity. Satr only reaches the database
 # while it is open, so this makes one harmless read every day: the anon-callable app_ping()
 # function (no table data, no writes). The key comes from repo secrets, never from the code.
+# GitHub can disable a scheduled workflow after 60 days without repo activity (its docs say so
+# for public repos). The last step re-enables this workflow through the API on every run, which
+# resets that timer without any commit, so the daily ping never stops on its own.
 name: Keep Supabase awake
 
 on:
@@ -8,7 +11,8 @@ on:
     - cron: '17 6 * * *' # every day, 08:17 Cairo time
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  actions: write # only to re-enable this workflow (see the top)
 
 jobs:
   ping:
@@ -27,3 +31,7 @@ jobs:
             -H 'Content-Type: application/json' -d '{}')
           echo "HTTP $code"
           test "$code" -ge 200 -a "$code" -lt 300
+      - name: Reset GitHub's 60-day inactivity timer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-supabase-awake.yml/enable" && echo "Workflow re-enabled"
