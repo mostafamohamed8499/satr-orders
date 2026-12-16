@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('satr', {
   refreshOrders: call('orders:refresh'),
   markDeposit: call('orders:markDeposit'),
   markShipped: call('orders:markShipped'),
+  markShippedMany: call('orders:markShippedMany'),
   setArea: call('orders:setArea'),
   listAreas: call('areas:list'),
 

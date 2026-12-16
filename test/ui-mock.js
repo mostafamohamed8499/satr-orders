@@ -67,6 +67,14 @@
     setTimeout(() => window.upsertOrders(orders.filter((o) => ids.includes(o.id))), 0);
     return ok({ done, skipped, restockedPieces: payload.restock ? done.length : 0, restockErrors: [] });
   };
+  window.satr.markShippedMany = (ids) => {
+    const list = orders.filter((o) => ids.includes(o.id));
+    const done = list.filter((o) => !window.SatrOrders.shipBlockReason(o));
+    const skipped = list.filter((o) => !done.includes(o)).map((o) => ({ name: o.name, reason: window.SatrOrders.shipBlockReason(o) }));
+    for (const o of done) o.tags = [...o.tags, 'shipped'];
+    setTimeout(() => window.upsertOrders(list), 0);
+    return ok({ done: done.map((o) => o.name), doneIds: done.map((o) => o.id), skipped });
+  };
   window.satr.restockOrders = (ids) => ok({ pieces: ids.length, errors: [] });
   window.satr.ordersByNumbers = () => ok([]);
   window.satr.openStatement = () => ok({ fileName: 'كشف بلاك هورس نوفمبر.xlsx', table: [

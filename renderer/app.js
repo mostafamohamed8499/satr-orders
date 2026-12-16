@@ -267,7 +267,7 @@ function filteredOrders() {
   const qDigits = state.search.replace(/\D/g, '');
   const all = [...state.orders.values()].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   return all.filter((o) => {
-    if (state.filter !== 'all' && S.orderStatus(o) !== state.filter) return false;
+    if (state.filter === 'toShip' ? !S.awaitingShip(o) : state.filter !== 'all' && S.orderStatus(o) !== state.filter) return false;
     if (!q) return true;
     const hay = A.normalizeArabic([o.name, o.customerName, o.city, o.province, o.address1, S.itemsSummary(o), o.tags.join(' ')].join(' '));
     if (hay.includes(q)) return true;
@@ -276,8 +276,11 @@ function filteredOrders() {
 }
 
 function renderTabs() {
-  const counts = { awaiting: 0, deposit: 0, shipped: 0, delivered: 0, returned: 0, cancelled: 0, all: state.orders.size };
-  for (const o of state.orders.values()) counts[S.orderStatus(o)]++;
+  const counts = { awaiting: 0, deposit: 0, shipped: 0, delivered: 0, returned: 0, cancelled: 0, all: state.orders.size, toShip: 0 };
+  for (const o of state.orders.values()) {
+    counts[S.orderStatus(o)]++;
+    if (S.awaitingShip(o)) counts.toShip++;
+  }
   const step = (k) =>
     `<button data-f="${k}" class="step ${k}${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">
       <span class="n num">${counts[k]}</span><span class="l">${t(S.STATUS[k])}</span></button>`;
@@ -285,7 +288,7 @@ function renderTabs() {
     `<button data-f="${k}" class="side${state.filter === k ? ' active' : ''}" aria-pressed="${state.filter === k}">${l} <span class="num">${counts[k]}</span></button>`;
   $('#statusTabs').innerHTML =
     `<div class="steps">${step('awaiting')}<i class="link"></i>${step('deposit')}<i class="link"></i>${step('shipped')}<i class="link"></i>${step('delivered')}</div>
-     <div class="sides">${side('returned', t(S.STATUS.returned))}${side('cancelled', t(S.STATUS.cancelled))}${side('all', 'الكل')}</div>`;
+     <div class="sides">${counts.toShip || state.filter === 'toShip' ? side('toShip', t('اتصدّر وما اتشحنش')) : ''}${side('returned', t(S.STATUS.returned))}${side('cancelled', t(S.STATUS.cancelled))}${side('all', 'الكل')}</div>`;
 }
 
 function renderOrders() {
@@ -319,6 +322,17 @@ function renderBulk() {
   for (const id of [...state.selected]) if (!state.orders.has(id)) state.selected.delete(id);
   $('#bulkbar').classList.toggle('hidden', state.selected.size === 0);
   $('#bulkCount').textContent = t('{n} أوردر مختار', { n: state.selected.size });
+  $('#bulkShipped').classList.toggle('hidden', !shippable([...state.selected]).length);
+}
+
+/** The orders among these that can be marked «اتشحن» now (exported to Black Horse, not shipped yet). */
+const shippable = (ids) => ids.filter((id) => state.orders.has(id) && S.awaitingShip(state.orders.get(id)));
+
+async function doShipped(ids) {
+  const res = await api('markShippedMany', ids);
+  for (const id of res.doneIds) state.selected.delete(id);
+  renderBulk();
+  reportResult(res, t('اتعلّم {n} أوردر إنه اتشحن ✓', { n: res.done.length }));
 }
 
 // ---------------- drawer ----------------
@@ -589,6 +603,7 @@ async function runExport(btn) {
     if (res.skipped.length) msg += '\n' + t('اتشال: {list}', { list: res.skipped.join(LIST_SEP) });
     toast(msg, res.exported.length ? 'ok' : 'err');
     renderExport();
+    if (res.exported.length && confirm(t('أعلّم الأوردرات دي اتشحنت؟') + '\n' + t('{n} أوردر: {names}', { n: res.exported.length, names: res.exported.join(LIST_SEP) }))) await doShipped(res.exportedIds);
   });
 }
 
@@ -941,6 +956,10 @@ function wire() {
     renderOrders();
   };
   $('#bulkClear').onclick = () => { state.selected.clear(); renderOrders(); };
+  $('#bulkShipped').onclick = (e) => {
+    const ids = shippable([...state.selected]);
+    if (ids.length && confirm(t('تعليم {n} أوردر إنه اتشحن مع بلاك هورس؟', { n: ids.length }))) busy(e.target, () => doShipped(ids));
+  };
   $('#bulkLabels').onclick = (e) => busy(e.target, () => api('printLabels', [...state.selected]));
   $('#bulkExport').onclick = () => {
     state.exPreselect = new Set(state.selected);

@@ -20,6 +20,7 @@ if (!app.requestSingleInstanceLock()) {
 const settings = require('./src/main/settings');
 const { ShopifyClient, cairoToday } = require('./src/main/shopify');
 const { OrderSync } = require('./src/main/sync');
+const { markShipped } = require('./src/main/shipping');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
 const O = require('./src/shared/orders');
 const { parseAreas } = require('./src/shared/areas');
@@ -251,6 +252,12 @@ handle('orders:markShipped', async (id) => {
   requireId(id);
   await client.addTags(id, ['shipped']);
   return sync.refresh(id);
+});
+// Several at once (after an export, or selected in the list): only exported orders not shipped yet.
+handle('orders:markShippedMany', (ids) => {
+  if (!Array.isArray(ids) || !ids.length) throw new Error(t('اختار أوردر واحد على الأقل'));
+  ids.forEach(requireId);
+  return markShipped(client, sync, ids);
 });
 // ---------------- after shipping: delivered / returned / return received / settled ----------------
 /** Shopify-first, like every other write: re-read the orders, check each one may move, write, re-read. */
@@ -532,7 +539,7 @@ handle('bh:export', async (rows) => {
   // 6) Refresh the mirror from Shopify.
   sync.upsert(await client.ordersByIds(ready.map((r) => r.id)));
   shell.showItemInFolder(outPath);
-  return { file: outPath, exported: ready.map((r) => r.name), skipped };
+  return { file: outPath, exported: ready.map((r) => r.name), exportedIds: ready.map((r) => r.id), skipped };
 });
 
 // ---------------- message orders (Phase 2) ----------------

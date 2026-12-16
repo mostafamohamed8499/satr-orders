@@ -538,6 +538,51 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(sync.orders.size, 1);
   });
 
+  console.log('\nShipped step');
+  const { markShipped } = require('../src/main/shipping');
+  const shipOrder = (n, tags, extra = {}) => ({ id: 'gid://shopify/Order/' + n, name: '#' + n, tags, items: [], total: 100, ...extra });
+  const shipSet = () => [
+    shipOrder(1, ['deposit-200', 'bh-exported']), shipOrder(2, ['BH-Exported']), shipOrder(3, ['deposit-200']),
+    shipOrder(4, ['bh-exported', 'shipped']), shipOrder(5, ['bh-exported', 'shipped', 'delivered']),
+    shipOrder(6, ['bh-exported', 'shipped', 'returned']), shipOrder(7, ['bh-exported'], { cancelledAt: '2026-12-01T00:00:00Z' }),
+  ];
+  await test('exported but not shipped: cancelled, shipped, delivered, returned and never exported are out', () => {
+    assert.deepStrictEqual(shipSet().filter(O.awaitingShip).map((o) => o.name), ['#1', '#2']);
+  });
+  await test('marking shipped re-reads Shopify, tags only what may move, and says why for the rest', async () => {
+    const orders = shipSet();
+    const writes = [];
+    const seen = [];
+    const client = {
+      ordersByIds: async (ids) => orders.filter((o) => ids.includes(o.id)).map((o) => ({ ...o, tags: [...o.tags] })),
+      addTags: async (id, tags) => {
+        if (id.endsWith('/2')) throw new Error('boom');
+        writes.push([id, tags]);
+        orders.find((o) => o.id === id).tags.push(...tags);
+      },
+    };
+    const ids = [...orders.map((o) => o.id), orders[0].id, 'gid://shopify/Order/99'];
+    const r = await markShipped(client, { upsert: (l) => seen.push(...l) }, ids);
+    assert.deepStrictEqual(writes, [['gid://shopify/Order/1', ['shipped']]], 'one write, and only the shipped tag');
+    assert.deepStrictEqual([r.done, r.doneIds], [['#1'], ['gid://shopify/Order/1']]);
+    assert.deepStrictEqual(r.skipped.map((s) => s.name), ['#2', '#3', '#4', '#5', '#6', '#7', '99']);
+    assert.strictEqual(r.skipped[0].reason, 'boom');
+    assert.ok(seen[seen.length - 1].tags.includes('shipped'), 'the mirror gets the order as Shopify has it now');
+  });
+  await test('marking shipped still reports success when only the re-read afterwards fails', async () => {
+    let reads = 0;
+    const client = { ordersByIds: async () => { if (reads++) throw new Error('offline'); return [shipSet()[0]]; }, addTags: async () => {} };
+    assert.deepStrictEqual((await markShipped(client, { upsert() {} }, ['gid://shopify/Order/1'])).done, ['#1']);
+  });
+  await test('the export asks before marking shipped, and tags nothing as shipped by itself', () => {
+    const app = fs.readFileSync(path.join(ROOT, 'renderer/app.js'), 'utf8');
+    const run = app.slice(app.indexOf('async function runExport'), app.indexOf('// ---------------- message order form'));
+    assert.ok(/res\.exported\.length && confirm\(t\('أعلّم الأوردرات دي اتشحنت؟'\)[^\n]*\) await doShipped\(res\.exportedIds\)/.test(run));
+    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const exp = main.slice(main.indexOf("handle('bh:export'"), main.indexOf("handle('products:list'"));
+    assert.ok(exp.includes('exportedIds') && !/'shipped'/.test(exp));
+  });
+
   console.log('\nShopify client (mocked fetch)');
   const { ShopifyClient } = require('../src/main/shopify');
   const mockFetch = (handler) => {
@@ -903,7 +948,7 @@ const rawOrder = (over = {}) => ({
   I.setDictionary(EN, EN.HTML);
   await test('every t() string has an English entry, with the same {placeholders}', () => {
     const keys = new Set();
-    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js', 'src/main/books.js', 'renderer/books.js']) {
+    for (const f of ['main.js', 'renderer/app.js', 'renderer/returns.js', 'renderer/accounting.js', 'src/main/shopify.js', 'src/main/shipping.js', 'src/main/settings.js', 'src/main/bhExport.js', 'src/main/xlsx.js', 'src/main/accounting.js', 'src/main/books.js', 'renderer/books.js']) {
       const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
       for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) keys.add(m[1]);
     }

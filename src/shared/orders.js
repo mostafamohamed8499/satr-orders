@@ -49,6 +49,22 @@
     return 'awaiting';
   }
 
+  /**
+   * Why an order can't be marked «اتشحن» from the list (Arabic interface text), or null when it can:
+   * only orders exported to Black Horse that haven't moved on since.
+   */
+  function shipBlockReason(o) {
+    const st = orderStatus(o);
+    if (st === 'cancelled') return 'الأوردر ملغي';
+    if (st === 'returned') return 'متعلّم إنه مرتجع';
+    if (st === 'delivered') return 'متعلّم إنه اتسلّم';
+    if (st === 'shipped') return 'متعلّم إنه اتشحن قبل كده';
+    if (!hasTag(o, 'bh-exported')) return 'لسه ما اتصدّرش لبلاك هورس';
+    return null;
+  }
+  /** Exported to Black Horse but never marked shipped. */
+  const awaitingShip = (o) => !shipBlockReason(o);
+
   const pieceCount = (o) => (o.items || []).reduce((s, i) => s + num(i.quantity), 0);
   const expectedDeposit = (o, perPiece) => num(perPiece) * pieceCount(o);
 
@@ -326,7 +342,7 @@ ${orders.map((o) => labelPage(o, settings, dateStr)).join('\n')}
   }
 
   const api = {
-    STATUS, exportProblems, closeBlockers, cairoMonth, depositSummary, toLatinDigits, depositAmount, orderStatus, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
+    STATUS, exportProblems, closeBlockers, cairoMonth, depositSummary, toLatinDigits, depositAmount, orderStatus, shipBlockReason, awaitingShip, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
     orderNumber, fullAddress, localPhone, intlPhone, money, whatsappMessage, whatsappUrl,
     code39Modules, code39Html, labelsDocument, isFullyPaid, CODE39,
   };
