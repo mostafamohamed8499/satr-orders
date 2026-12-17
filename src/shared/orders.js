@@ -341,8 +341,28 @@ ${orders.map((o) => labelPage(o, settings, dateStr)).join('\n')}
     return [...new Set(out)];
   }
 
+  /** Days between two YYYY-MM-DD days, or null when either isn't a day. */
+  function daysBetween(from, to) {
+    const ms = (d) => (/^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? Date.parse(d + 'T00:00:00Z') : NaN);
+    const n = Math.round((ms(to) - ms(from)) / 86400000);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  const BACKUP_MAX_DAYS = 2;
+  /**
+   * The accounting backup warning: null when there's nothing to say, otherwise { days } (null: no
+   * backup was ever made). status: the accounting status; today: YYYY-MM-DD on this device, like
+   * lastBackup.
+   */
+  function staleBackup(status, today) {
+    if (!status || !status.configured) return null;
+    if (!status.lastBackup) return status.signedIn ? { days: null } : null;
+    const days = daysBetween(status.lastBackup, today);
+    return days != null && days > BACKUP_MAX_DAYS ? { days } : null;
+  }
+
   const api = {
-    STATUS, exportProblems, closeBlockers, cairoMonth, depositSummary, toLatinDigits, depositAmount, orderStatus, shipBlockReason, awaitingShip, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
+    staleBackup, STATUS, exportProblems, closeBlockers, cairoMonth, depositSummary, toLatinDigits, depositAmount, orderStatus, shipBlockReason, awaitingShip, pieceCount, expectedDeposit, codAmount, itemsSummary, itemLine,
     orderNumber, fullAddress, localPhone, intlPhone, money, whatsappMessage, whatsappUrl,
     code39Modules, code39Html, labelsDocument, isFullyPaid, CODE39,
   };

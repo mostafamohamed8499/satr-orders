@@ -594,6 +594,55 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(sync.backfilled, false);
   });
 
+  console.log('\nOpen at login, backup age');
+  const { ensureLoginDefault } = require('../src/main/loginItem');
+  const loginRig = ({ on = false, packaged = true, refuses = false } = {}) => {
+    const rig = { on, calls: [], saved: {} };
+    rig.app = {
+      isPackaged: packaged,
+      getLoginItemSettings: () => ({ openAtLogin: rig.on }),
+      setLoginItemSettings: (s) => { rig.calls.push(s); if (!refuses) rig.on = s.openAtLogin; },
+    };
+    rig.settings = { load: () => rig.saved, saveInternal: (p) => Object.assign(rig.saved, p) };
+    rig.run = (isMac = true) => ensureLoginDefault({ app: rig.app, settings: rig.settings, isMac });
+    return rig;
+  };
+  await test('open at login: turned on once when off, and a later "off" is respected', () => {
+    const r = loginRig();
+    assert.strictEqual(r.run(), true);
+    assert.deepStrictEqual([r.on, r.saved.loginItemAsked], [true, true]);
+    r.on = false; // turned off by hand
+    assert.strictEqual(r.run(), false);
+    assert.deepStrictEqual([r.on, r.calls.length], [false, 1]);
+  });
+  await test('open at login: already on, not a Mac, or not installed → nothing is changed; refused → tried again', () => {
+    const on = loginRig({ on: true });
+    on.run();
+    assert.deepStrictEqual([on.calls.length, on.saved.loginItemAsked], [0, true]);
+    const win = loginRig();
+    win.run(false);
+    const dev = loginRig({ packaged: false });
+    dev.run();
+    assert.deepStrictEqual([win.calls.length, dev.calls.length], [0, 0]);
+    const no = loginRig({ refuses: true });
+    assert.strictEqual(no.run(), false);
+    assert.ok(!no.saved.loginItemAsked);
+    no.run();
+    assert.strictEqual(no.calls.length, 2);
+  });
+  await test('backup warning: older than 2 days, or none while signed in', () => {
+    const st = (lastBackup, x = {}) => ({ configured: true, signedIn: true, lastBackup, ...x });
+    assert.strictEqual(O.staleBackup(st('2026-12-17'), '2026-12-17'), null);
+    assert.strictEqual(O.staleBackup(st('2026-12-15'), '2026-12-17'), null, 'exactly 2 days is fine');
+    assert.deepStrictEqual(O.staleBackup(st('2026-12-14'), '2026-12-17'), { days: 3 });
+    assert.deepStrictEqual(O.staleBackup(st('2026-12-30'), '2027-01-02'), { days: 3 }, 'across the year');
+    assert.deepStrictEqual(O.staleBackup(st('2026-12-10', { signedIn: false }), '2026-12-17'), { days: 7 }, 'signed out: no backups are being made');
+    assert.deepStrictEqual(O.staleBackup(st(''), '2026-12-17'), { days: null });
+    assert.strictEqual(O.staleBackup(st('', { signedIn: false }), '2026-12-17'), null);
+    assert.strictEqual(O.staleBackup({ configured: false }, '2026-12-17'), null);
+    assert.strictEqual(O.staleBackup(null, '2026-12-17'), null);
+  });
+
   console.log('\nShipped step');
   const { markShipped } = require('../src/main/shipping');
   const shipOrder = (n, tags, extra = {}) => ({ id: 'gid://shopify/Order/' + n, name: '#' + n, tags, items: [], total: 100, ...extra });

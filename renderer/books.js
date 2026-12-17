@@ -87,6 +87,7 @@ function bkOpenEntry(entryId) {
 // ---------------- shell ----------------
 function renderBooks() {
   if (!$('#view-books').classList.contains('active')) return;
+  renderBackupWarn();
   $$('#bkTabs [data-bktab]').forEach((b) => b.setAttribute('aria-checked', String(b.dataset.bktab === bkState.tab)));
   const st = acctState.status;
   const body = $('#bkBody');

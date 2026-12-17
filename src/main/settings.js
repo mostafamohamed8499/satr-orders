@@ -8,7 +8,7 @@ const { app, safeStorage } = require('electron');
 // is not one of these; a value saved encrypted by 1.8.0 is still read (see load()).
 const SECRET_KEYS = ['clientSecret', 'adminToken', 'supabaseSession'];
 // Set by the app itself, never from the Settings form (and never sent to the window).
-const INTERNAL_KEYS = ['supabaseSession', 'acctOrgId', 'acctShopName', 'acctLastBackup', 'acctLastPing'];
+const INTERNAL_KEYS = ['supabaseSession', 'acctOrgId', 'acctShopName', 'acctLastBackup', 'acctLastPing', 'loginItemAsked'];
 const THEMES = ['system', 'light', 'dark'];
 const LANGUAGES = ['ar', 'en'];
 const BLACK_HORSE_RATES = require('../shared/blackhorse-rates');
@@ -38,6 +38,7 @@ const DEFAULTS = {
   // Black Horse shipping price per governorate (key = governorate as written in AreasView).
   // Editable in Settings; a governorate with no price falls back to defaultShipping.
   shippingRates: { ...BLACK_HORSE_RATES },
+  loginItemAsked: false, // true once opening at login was set (by default, or by the checkbox)
   shippingRatesEdited: false, // true once prices were changed in Settings on this device
   // Accounting on Supabase. Only the project URL + publishable key: RLS does the rest.
   // Satr's own project is the default, so only email and password are typed in.

@@ -515,6 +515,7 @@ button.small { padding: 4px 10px; font-size: 13px; }
 
 /* ---------------- the books («الحسابات») ---------------- */
 .bk-tabs { flex-wrap: wrap; }
+.bk-backup { margin: 0 24px 16px; }
 .bk-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 0 0 24px; }
 .bk-body > .card, .bk-body > .bk-filter, .bk-body > #rpOut, .bk-body > .bk-pad, .bk-body > .bk-actions { margin: 0 24px; }
 .bk-body .tablewrap.bk-table { flex: none; margin: 0 24px; overflow: auto; max-height: none; }

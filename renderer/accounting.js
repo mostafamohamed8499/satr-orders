@@ -49,10 +49,29 @@ function renderAcct(st) {
   $('#acctRestore').disabled = !!st.restoring;
   $('#acctBackupNow').disabled = !!st.restoring;
 
+  renderBackupWarn();
+
   // Paused project / expired sign-in: say so on every screen, with what to do.
   const banner = st.configured && (st.state === 'paused' || (st.state === 'error' && st.message));
   $('#acctBanner').classList.toggle('hidden', !banner);
   $('#acctBannerText').textContent = banner ? st.message : '';
+}
+
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** «الحسابات»: the last backup is older than 2 days (or there is none). */
+function renderBackupWarn() {
+  const st = acctState.status;
+  const stale = S.staleBackup(st, localToday());
+  $('#bkBackupWarn').classList.toggle('hidden', !stale);
+  if (!stale) return;
+  $('#bkBackupText').textContent = stale.days == null
+    ? t('لسه مفيش نسخة احتياطية من الحسابات')
+    : t('آخر نسخة احتياطية من الحسابات بقالها {n} يوم ({day})', { n: stale.days, day: st.lastBackup });
+  $('#bkBackupNow').classList.toggle('hidden', !st.signedIn);
 }
 
 async function acctSaveConfig(btn) {
@@ -113,6 +132,7 @@ function initAccounting() {
   $('#acctPassword').onkeydown = (e) => { if (e.key === 'Enter') acctSignIn($('#acctSignIn')); };
   $('#acctSignOut').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctSignOut')));
   $('#acctBackupNow').onclick = (e) => acctBackupNow(e.target);
+  $('#bkBackupNow').onclick = (e) => acctBackupNow(e.target);
   $('#acctBackupDirBtn').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctChooseBackupDir')));
   $('#acctOpenDir').onclick = (e) => busy(e.target, () => api('acctOpenBackupDir'));
   $('#acctRestore').onclick = (e) => acctRestore(e.target);

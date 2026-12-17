@@ -20,6 +20,7 @@ if (!app.requestSingleInstanceLock()) {
 const settings = require('./src/main/settings');
 const { ShopifyClient, cairoToday } = require('./src/main/shopify');
 const { OrderSync } = require('./src/main/sync');
+const { ensureLoginDefault } = require('./src/main/loginItem');
 const { markShipped } = require('./src/main/shipping');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
 const O = require('./src/shared/orders');
@@ -611,6 +612,7 @@ handle('app:getLoginItem', () => ({
 handle('app:setLoginItem', (enabled) => {
   if (!app.isPackaged) throw new Error(t('الخيار ده بيشتغل من النسخة المتسطّبة بس، مش من npm start'));
   app.setLoginItemSettings({ openAtLogin: !!enabled, ...(IS_WIN ? { args: LOGIN_ARGS } : {}) });
+  settings.saveInternal({ loginItemAsked: true }); // the user's choice from now on
   return { supported: true, openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin };
 });
 
@@ -801,6 +803,7 @@ app.whenReady().then(() => {
     win.on('session-end', () => { quitting = true; });
   }
   createTray();
+  try { ensureLoginDefault({ app, settings, isMac: IS_MAC }); } catch (e) { console.error('login item:', e.message); }
   startSync();
   accounting = new Accounting({ settings, dirs: { userData: app.getPath('userData'), documents: app.getPath('documents') } });
   accounting.on('status', (st) => send('acct:status', st));
