@@ -590,8 +590,22 @@ const rawOrder = (over = {}) => ({
     const p = sync.backfill();
     sync.reset();
     release([mkOrder(40, 5, 5)]);
-    assert.deepStrictEqual(await p, { added: 0, total: 0 });
+    assert.deepStrictEqual(await p, { added: 0, total: 0, dropped: true });
     assert.strictEqual(sync.backfilled, false);
+  });
+  await test('a sync stopped during its poll starts no backfill; orders of the last day are left to the polls', async () => {
+    const qs = [];
+    let release;
+    const client = { ordersByQuery: (q) => { qs.push(q); return qs.length === 1 ? new Promise((r) => { release = r; }) : Promise.resolve([]); }, order: async () => null };
+    const sync = new OrderSync(client, fs.mkdtempSync(path.join(require('os').tmpdir(), 'satr-sync-')), () => 'x.myshopify.com');
+    const p = sync.tick();
+    sync.stop();
+    release([mkOrder(50, 5, 5)]);
+    await p;
+    assert.strictEqual(qs.length, 1);
+    await sync.backfill();
+    const until = new Date(/created_at:<='([^']+)'/.exec(qs[1])[1]).getTime();
+    assert.ok(Math.abs(Date.now() - 24 * 3600 * 1000 - until) < 60000);
   });
 
   console.log('\nOpen at login, backup age');
@@ -694,6 +708,7 @@ const rawOrder = (over = {}) => ({
     assert.deepStrictEqual([BF.copyBackups(from, to).copied, BF.copyBackups(from, from).copied], [0, 0], 'again, or the same folder: nothing to do');
     assert.strictEqual(BF.copyBackups(path.join(home, 'missing'), to).copied, 0, 'no old folder yet');
     assert.throws(() => BF.copyBackups(from, path.join(from, 'notes.txt')), 'a place that cannot hold a folder');
+    assert.throws(() => BF.copyBackups(path.join(from, 'notes.txt'), to), 'an old folder that cannot be read is not "nothing to copy"');
   });
   await test('the new folder is saved only after the copy worked', () => {
     const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
@@ -741,10 +756,10 @@ const rawOrder = (over = {}) => ({
   await test('the export asks before marking shipped, and tags nothing as shipped by itself', () => {
     const app = fs.readFileSync(path.join(ROOT, 'renderer/app.js'), 'utf8');
     const run = app.slice(app.indexOf('async function runExport'), app.indexOf('// ---------------- message order form'));
-    assert.ok(/res\.exported\.length && confirm\(t\('أعلّم الأوردرات دي اتشحنت؟'\)[^\n]*\) await doShipped\(res\.exportedIds\)/.test(run));
+    assert.ok(/toShip\.length && confirm\(t\('أعلّم الأوردرات دي اتشحنت؟'\)[^\n]*\) await doShipped\(toShip\.map/.test(run));
     const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
     const exp = main.slice(main.indexOf("handle('bh:export'"), main.indexOf("handle('products:list'"));
-    assert.ok(exp.includes('exportedIds') && !/'shipped'/.test(exp));
+    assert.ok(exp.includes('toShip') && !/'shipped'/.test(exp));
   });
 
   console.log('\nShopify client (mocked fetch)');

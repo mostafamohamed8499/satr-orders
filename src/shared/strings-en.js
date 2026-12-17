@@ -71,6 +71,8 @@
     '{name} اتعلّم إنه اتشحن ✓': '{name} marked as shipped ✓',
     'اتشحن': 'Shipped',
     'خد نسخة دلوقتي': 'Back up now',
+    'المزامنة اتوقفت في النص. جرّب تاني.': 'The sync was interrupted. Try again.',
+    'الفولدر الجديد اتحفظ. الفولدر القديم مفيهوش نسخ تتنقل: {dir}': 'The new folder is saved. The old folder had no backups to copy: {dir}',
     'الأحسن تختار {name}: لو الجهاز اتعطل، النسخ تفضل موجودة': 'Best choice: {name}. If this computer breaks, the backups are still there',
     'مقدرتش أنسخ الملفات للفولدر الجديد، فالنسخ لسه في مكانها القديم: {error}': 'The files could not be copied to the new folder, so the backups stay in the old one: {error}',
     'النسخ في {name} بس هو مليان، فمش هتترفع. فضّي مساحة فيه أو اختار فولدر تاني.': 'The backups are in {name}, but it is full, so they will not upload. Free some space there or pick another folder.',

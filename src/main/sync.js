@@ -129,7 +129,9 @@ class OrderSync extends EventEmitter {
   /**
    * Bring in every order that isn't in the mirror yet (older than the first run's 30 days), without
    * notifications and without moving lastSync. Orders already here are left alone: the polls keep them
-   * fresh, and a copy read minutes ago must not replace a newer one. Returns { added, total }.
+   * fresh, and a copy read minutes ago must not replace a newer one. Orders of the last day are left to
+   * the polls, which notify about them. Returns { added, total }, plus dropped: true if the sync was
+   * stopped meanwhile (nothing was added).
    */
   backfill() {
     if (!this.filling) this.filling = this.runBackfill().finally(() => { this.filling = null; });
@@ -138,8 +140,8 @@ class OrderSync extends EventEmitter {
 
   async runBackfill() {
     const gen = this.gen;
-    const all = await this.client.ordersByQuery(`created_at:<='${new Date().toISOString()}'`, { maxPages: BACKFILL_MAX_PAGES });
-    if (gen !== this.gen) return { added: 0, total: this.orders.size };
+    const all = await this.client.ordersByQuery(`created_at:<='${new Date(Date.now() - NEW_ORDER_WINDOW_MS).toISOString()}'`, { maxPages: BACKFILL_MAX_PAGES });
+    if (gen !== this.gen) return { added: 0, total: this.orders.size, dropped: true };
     const missing = all.filter((o) => !this.orders.has(o.id));
     this.backfilled = true;
     if (missing.length) this.upsert(missing);
@@ -150,7 +152,9 @@ class OrderSync extends EventEmitter {
 
   /** One timer step: poll, then (once per store) the automatic backfill. */
   async tick() {
+    const gen = this.gen;
     await this.pollOnce();
+    if (gen !== this.gen) return; // stopped or restarted while polling
     if (this.backfilled || this.filling || !this.lastSync || Date.now() < this.backfillRetryAt) return;
     try {
       await this.backfill();

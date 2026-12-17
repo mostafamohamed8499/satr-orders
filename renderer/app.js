@@ -603,7 +603,8 @@ async function runExport(btn) {
     if (res.skipped.length) msg += '\n' + t('اتشال: {list}', { list: res.skipped.join(LIST_SEP) });
     toast(msg, res.exported.length ? 'ok' : 'err');
     renderExport();
-    if (res.exported.length && confirm(t('أعلّم الأوردرات دي اتشحنت؟') + '\n' + t('{n} أوردر: {names}', { n: res.exported.length, names: res.exported.join(LIST_SEP) }))) await doShipped(res.exportedIds);
+    const toShip = res.toShip || [];
+    if (toShip.length && confirm(t('أعلّم الأوردرات دي اتشحنت؟') + '\n' + t('{n} أوردر: {names}', { n: toShip.length, names: toShip.map((o) => o.name).join(LIST_SEP) }))) await doShipped(toShip.map((o) => o.id));
   });
 }
 

@@ -15,6 +15,10 @@ const LOW_SPACE = 100 * 1024 * 1024; // less than this left in iCloud counts as 
 
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 const list = (p) => { try { return fs.readdirSync(p); } catch { return []; } };
+/** Like list, but only a missing folder counts as empty: any other failure must stop the copy. */
+const listOrFail = (p) => {
+  try { return fs.readdirSync(p); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+};
 const inside = (child, parent) => {
   const r = path.relative(parent, child);
   return r === '' || (!r.startsWith('..') && !path.isAbsolute(r));
@@ -83,8 +87,8 @@ function copyBackups(from, to) {
   fs.mkdirSync(to, { recursive: true });
   fs.accessSync(to, fs.constants.W_OK);
   if (fs.realpathSync(to) === (isDir(from) ? fs.realpathSync(from) : '')) return res;
-  const jobs = list(from).filter((f) => BACKUP_FILE.test(f)).map((f) => [f, false]);
-  for (const f of list(path.join(from, 'attachments'))) if (!f.startsWith('.')) jobs.push([path.join('attachments', f), true]);
+  const jobs = listOrFail(from).filter((f) => BACKUP_FILE.test(f)).map((f) => [f, false]);
+  for (const f of listOrFail(path.join(from, 'attachments'))) if (!f.startsWith('.')) jobs.push([path.join('attachments', f), true]);
   for (const [rel, receipt] of jobs) {
     const src = path.join(from, rel);
     const dst = path.join(to, rel);

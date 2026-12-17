@@ -124,7 +124,7 @@ async function acctChooseDir(btn) {
     renderAcct(r.status);
     loadBackupHint();
     if (!r.moved) return;
-    let msg = t('النسخ بقت في الفولدر الجديد ✓ اتنقل {n} ملف. الفولدر القديم زي ما هو، ماتمسحش منه حاجة.', { n: r.moved.files });
+    let msg = !r.moved.files ? t('الفولدر الجديد اتحفظ. الفولدر القديم مفيهوش نسخ تتنقل: {dir}', { dir: r.moved.from }) : t('النسخ بقت في الفولدر الجديد ✓ اتنقل {n} ملف. الفولدر القديم زي ما هو، ماتمسحش منه حاجة.', { n: r.moved.files });
     if (r.moved.conflicts) msg += '\n' + t('{n} ملف موجودين هناك بنفس الاسم ومحتوى مختلف، فماتنقلوش.', { n: r.moved.conflicts });
     toast(msg, r.moved.conflicts ? '' : 'ok');
   });

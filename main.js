@@ -239,7 +239,12 @@ handle('settings:test', async () => {
 // ---------------- orders ----------------
 handle('orders:list', () => sync.list());
 // Orders from before this device's first sync (also runs by itself once, see sync.js).
-handle('orders:backfill', () => sync.backfill());
+handle('orders:backfill', async () => {
+  await sync.pollOnce();
+  const r = await sync.backfill();
+  if (r.dropped) throw new Error(t('المزامنة اتوقفت في النص. جرّب تاني.'));
+  return r;
+});
 handle('orders:refresh', async () => { await sync.pollOnce(); return sync.list(); });
 handle('areas:list', () => AREAS);
 
@@ -543,7 +548,9 @@ handle('bh:export', async (rows) => {
   // 6) Refresh the mirror from Shopify.
   sync.upsert(await client.ordersByIds(ready.map((r) => r.id)));
   shell.showItemInFolder(outPath);
-  return { file: outPath, exported: ready.map((r) => r.name), exportedIds: ready.map((r) => r.id), skipped };
+  // For the «اتشحنت؟» question: not the ones already marked shipped before this export.
+  const toShip = ready.filter((r) => O.awaitingShip({ ...byId.get(r.id), tags: [...byId.get(r.id).tags, 'bh-exported'] }));
+  return { file: outPath, exported: ready.map((r) => r.name), toShip: toShip.map((r) => ({ id: r.id, name: r.name })), skipped };
 });
 
 // ---------------- message orders (Phase 2) ----------------
