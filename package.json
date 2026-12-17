@@ -1,7 +1,7 @@
 {
   "name": "satr-orders",
   "productName": "Satr Orders",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "إدارة أوردرات ستر - Shopify + بلاك هورس",
   "main": "main.js",
   "author": "Satr",
