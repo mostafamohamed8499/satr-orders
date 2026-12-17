@@ -609,40 +609,46 @@ const rawOrder = (over = {}) => ({
   });
 
   console.log('\nOpen at login, backup age');
-  const { ensureLoginDefault } = require('../src/main/loginItem');
-  const loginRig = ({ on = false, packaged = true, refuses = false } = {}) => {
-    const rig = { on, calls: [], saved: {} };
+  const LI = require('../src/main/loginItem');
+  const loginRig = ({ packaged = true, platform = 'darwin' } = {}) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'satr-login-'));
+    const rig = { home, saved: {}, native: [], on: false };
     rig.app = {
       isPackaged: packaged,
-      getLoginItemSettings: () => ({ openAtLogin: rig.on }),
-      setLoginItemSettings: (s) => { rig.calls.push(s); if (!refuses) rig.on = s.openAtLogin; },
+      getLoginItemSettings: (q) => { rig.query = q; return { openAtLogin: rig.on }; },
+      setLoginItemSettings: (s) => { rig.native.push(s); rig.on = s.openAtLogin; },
     };
     rig.settings = { load: () => rig.saved, saveInternal: (p) => Object.assign(rig.saved, p) };
-    rig.run = (isMac = true) => ensureLoginDefault({ app: rig.app, settings: rig.settings, isMac });
+    rig.item = LI.loginItem({ app: rig.app, platform, home, exe: '/Applications/Satr Orders.app/Contents/MacOS/Satr Orders' });
+    rig.run = () => LI.ensureLoginDefault({ app: rig.app, settings: rig.settings, item: rig.item });
     return rig;
   };
-  await test('open at login: turned on once when off, and a later "off" is respected', () => {
+  await test('open at login (Mac): turned on once when off, and a later "off" is respected', () => {
     const r = loginRig();
     assert.strictEqual(r.run(), true);
-    assert.deepStrictEqual([r.on, r.saved.loginItemAsked], [true, true]);
-    r.on = false; // turned off by hand
+    const file = path.join(r.home, 'Library/LaunchAgents/store.satrhijab.orders.login.plist');
+    const plist = fs.readFileSync(file, 'utf8');
+    assert.deepStrictEqual([...plist.matchAll(/<string>([^<]*)<\/string>/g)].slice(1, -1).map((m) => m[1]), ['/usr/bin/open', '-g', '-a', '/Applications/Satr Orders.app', '--args', '--hidden']);
+    if (process.platform === 'darwin') execFileSync('/usr/bin/plutil', ['-lint', file]);
+    assert.deepStrictEqual([r.item.get(), r.saved.loginItemAsked, r.native.length], [true, true, 0]);
+    fs.writeFileSync(path.join(r.home, 'Library/LaunchAgents/other.plist'), 'x');
+    assert.strictEqual(r.item.set(false), false); // the checkbox
     assert.strictEqual(r.run(), false);
-    assert.deepStrictEqual([r.on, r.calls.length], [false, 1]);
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(file)), ['other.plist'], 'only our own file is removed');
+    assert.strictEqual(r.item.set(false), false, 'already off');
   });
-  await test('open at login: already on, not a Mac, or not installed → nothing is changed; refused → tried again', () => {
-    const on = loginRig({ on: true });
-    on.run();
-    assert.deepStrictEqual([on.calls.length, on.saved.loginItemAsked], [0, true]);
-    const win = loginRig();
-    win.run(false);
+  await test('open at login: already on, not a Mac, or not installed → nothing is changed', () => {
+    const on = loginRig();
+    on.item.set(true);
+    assert.strictEqual(on.run(), false);
+    assert.strictEqual(on.saved.loginItemAsked, true);
     const dev = loginRig({ packaged: false });
     dev.run();
-    assert.deepStrictEqual([win.calls.length, dev.calls.length], [0, 0]);
-    const no = loginRig({ refuses: true });
-    assert.strictEqual(no.run(), false);
-    assert.ok(!no.saved.loginItemAsked);
-    no.run();
-    assert.strictEqual(no.calls.length, 2);
+    assert.strictEqual(dev.item.get(), false);
+    const win = loginRig({ platform: 'win32' });
+    win.run();
+    assert.deepStrictEqual([win.native.length, win.item.set(true), win.native[0]], [0, true, { openAtLogin: true, args: ['--hidden'] }]);
+    assert.deepStrictEqual(win.query, { args: ['--hidden'] });
   });
   await test('backup warning: older than 2 days, or none while signed in', () => {
     const st = (lastBackup, x = {}) => ({ configured: true, signedIn: true, lastBackup, ...x });
@@ -655,6 +661,12 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(O.staleBackup(st('', { signedIn: false }), '2026-12-17'), null);
     assert.strictEqual(O.staleBackup({ configured: false }, '2026-12-17'), null);
     assert.strictEqual(O.staleBackup(null, '2026-12-17'), null);
+  });
+
+  await test('main.js, preload.js and the window scripts parse', () => {
+    for (const f of ['main.js', 'preload.js', ...fs.readdirSync(path.join(ROOT, 'renderer')).filter((x) => x.endsWith('.js')).map((x) => 'renderer/' + x)]) {
+      execFileSync(process.execPath, ['--check', path.join(ROOT, f)], { stdio: 'pipe' });
+    }
   });
 
   console.log('\nBackup folder');

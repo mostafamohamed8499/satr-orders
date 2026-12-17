@@ -21,7 +21,7 @@ const settings = require('./src/main/settings');
 const { ShopifyClient, cairoToday } = require('./src/main/shopify');
 const { OrderSync } = require('./src/main/sync');
 const { backupHint, folderFor, copyBackups } = require('./src/main/backupFolder');
-const { ensureLoginDefault } = require('./src/main/loginItem');
+const { loginItem, ensureLoginDefault } = require('./src/main/loginItem');
 const { markShipped } = require('./src/main/shipping');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
 const O = require('./src/shared/orders');
@@ -609,19 +609,16 @@ handle('app:reload', () => {
 });
 
 // ---------------- open at login ----------------
-// Windows: launched with --hidden at login so it starts straight into the tray.
-const LOGIN_ARGS = ['--hidden'];
-const loginItemQuery = () => (IS_WIN ? { args: LOGIN_ARGS } : {});
-
+// At login it starts straight into the tray (--hidden, see src/main/loginItem.js).
 handle('app:getLoginItem', () => ({
   supported: app.isPackaged && (IS_MAC || IS_WIN),
-  openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin,
+  openAtLogin: loginItem({ app }).get(),
 }));
 handle('app:setLoginItem', (enabled) => {
   if (!app.isPackaged) throw new Error(t('الخيار ده بيشتغل من النسخة المتسطّبة بس، مش من npm start'));
-  app.setLoginItemSettings({ openAtLogin: !!enabled, ...(IS_WIN ? { args: LOGIN_ARGS } : {}) });
+  const openAtLogin = loginItem({ app }).set(!!enabled);
   settings.saveInternal({ loginItemAsked: true }); // the user's choice from now on
-  return { supported: true, openAtLogin: !!app.getLoginItemSettings(loginItemQuery()).openAtLogin };
+  return { supported: true, openAtLogin };
 });
 
 // ---------------- accounting (Supabase) ----------------
@@ -828,7 +825,7 @@ app.whenReady().then(() => {
     win.on('session-end', () => { quitting = true; });
   }
   createTray();
-  try { ensureLoginDefault({ app, settings, isMac: IS_MAC }); } catch (e) { console.error('login item:', e.message); }
+  try { ensureLoginDefault({ app, settings, item: loginItem({ app }) }); } catch (e) { console.error('login item:', e.message); }
   startSync();
   accounting = new Accounting({ settings, dirs: { userData: app.getPath('userData'), documents: app.getPath('documents') } });
   accounting.on('status', (st) => send('acct:status', st));
