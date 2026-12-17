@@ -956,6 +956,10 @@ function wire() {
     renderOrders();
   };
   $('#bulkClear').onclick = () => { state.selected.clear(); renderOrders(); };
+  $('#sBackfill').onclick = (e) => busy(e.target, async () => {
+    const r = await api('backfillOrders');
+    toast(r.added ? t('اتضاف {n} أوردر قديم ✓ الإجمالي دلوقتي {total}', { n: r.added, total: r.total }) : t('مفيش أوردرات ناقصة ✓ الإجمالي {total}', { total: r.total }), 'ok');
+  });
   $('#bulkShipped').onclick = (e) => {
     const ids = shippable([...state.selected]);
     if (ids.length && confirm(t('تعليم {n} أوردر إنه اتشحن مع بلاك هورس؟', { n: ids.length }))) busy(e.target, () => doShipped(ids));

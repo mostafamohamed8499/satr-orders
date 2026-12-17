@@ -236,6 +236,8 @@ handle('settings:test', async () => {
 
 // ---------------- orders ----------------
 handle('orders:list', () => sync.list());
+// Orders from before this device's first sync (also runs by itself once, see sync.js).
+handle('orders:backfill', () => sync.backfill());
 handle('orders:refresh', async () => { await sync.pollOnce(); return sync.list(); });
 handle('areas:list', () => AREAS);
 

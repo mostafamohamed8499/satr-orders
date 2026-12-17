@@ -184,10 +184,10 @@ class ShopifyClient {
   }
 
   /** All orders matching a search query (paginated). */
-  async ordersByQuery(search) {
+  async ordersByQuery(search, { maxPages = 40 } = {}) {
     const out = [];
     let after = null;
-    for (let page = 0; page < 40; page++) {
+    for (let page = 0; page < maxPages; page++) {
       const d = await this.graphql(
         `query($q: String!, $after: String) {
           orders(first: 50, after: $after, query: $q, sortKey: UPDATED_AT) {

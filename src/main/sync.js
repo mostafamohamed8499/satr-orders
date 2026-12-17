@@ -1,7 +1,8 @@
 /*
  * Order sync. Shopify is the source of truth; this is only an in-memory mirror plus a small
  * cache file so the list shows instantly on launch. Every device polls every 15 s for
- * orders with updated_at > last sync. First run pulls the last 30 days.
+ * orders with updated_at > last sync. First run pulls the last 30 days, then the older orders are
+ * brought in once, quietly (backfill).
  */
 'use strict';
 const fs = require('fs');
@@ -12,6 +13,8 @@ const POLL_MS = 15000;
 // Re-read the last few minutes every poll: Shopify's search index can lag behind a new order,
 // and orders we already have are skipped unless they changed, so the overlap costs little.
 const OVERLAP_MS = 5 * 60 * 1000;
+const BACKFILL_RETRY_MS = 10 * 60 * 1000; // after a failed automatic backfill
+const BACKFILL_MAX_PAGES = 1000; // 50,000 orders
 const NEW_ORDER_WINDOW_MS = 24 * 3600 * 1000; // only orders created in the last day count as "new"
 
 class OrderSync extends EventEmitter {
@@ -25,6 +28,10 @@ class OrderSync extends EventEmitter {
     this.timer = null;
     this.running = false;
     this.suppressNotify = new Set(); // orders created from this device
+    this.backfilled = false; // the orders from before the first run are in the mirror (kept in the cache file)
+    this.filling = null;
+    this.backfillRetryAt = 0;
+    this.gen = 0; // goes up on stop(): a backfill still on its way then is dropped
     this.loadCache();
   }
 
@@ -33,6 +40,7 @@ class OrderSync extends EventEmitter {
       const c = JSON.parse(fs.readFileSync(this.cacheFile, 'utf8'));
       if (c.domain !== this.getDomain()) return;
       this.lastSync = c.lastSync;
+      this.backfilled = c.backfilled === true;
       for (const o of c.orders || []) this.orders.set(o.id, o);
     } catch {
       /* no cache yet */
@@ -43,7 +51,7 @@ class OrderSync extends EventEmitter {
     try {
       fs.writeFileSync(
         this.cacheFile,
-        JSON.stringify({ domain: this.getDomain(), lastSync: this.lastSync, orders: [...this.orders.values()] })
+        JSON.stringify({ domain: this.getDomain(), lastSync: this.lastSync, backfilled: this.backfilled, orders: [...this.orders.values()] })
       );
     } catch (e) {
       // never emit 'error' here: with no listener it would crash the app
@@ -55,6 +63,7 @@ class OrderSync extends EventEmitter {
     this.stop();
     this.orders.clear();
     this.lastSync = null;
+    this.backfilled = false;
     try { fs.unlinkSync(this.cacheFile); } catch { /* ignore */ }
   }
 
@@ -117,13 +126,48 @@ class OrderSync extends EventEmitter {
     }
   }
 
+  /**
+   * Bring in every order that isn't in the mirror yet (older than the first run's 30 days), without
+   * notifications and without moving lastSync. Orders already here are left alone: the polls keep them
+   * fresh, and a copy read minutes ago must not replace a newer one. Returns { added, total }.
+   */
+  backfill() {
+    if (!this.filling) this.filling = this.runBackfill().finally(() => { this.filling = null; });
+    return this.filling;
+  }
+
+  async runBackfill() {
+    const gen = this.gen;
+    const all = await this.client.ordersByQuery(`created_at:<='${new Date().toISOString()}'`, { maxPages: BACKFILL_MAX_PAGES });
+    if (gen !== this.gen) return { added: 0, total: this.orders.size };
+    const missing = all.filter((o) => !this.orders.has(o.id));
+    this.backfilled = true;
+    if (missing.length) this.upsert(missing);
+    else this.saveCache();
+    this.emit('status', { ok: true, at: new Date().toISOString(), count: this.orders.size });
+    return { added: missing.length, total: this.orders.size };
+  }
+
+  /** One timer step: poll, then (once per store) the automatic backfill. */
+  async tick() {
+    await this.pollOnce();
+    if (this.backfilled || this.filling || !this.lastSync || Date.now() < this.backfillRetryAt) return;
+    try {
+      await this.backfill();
+    } catch (e) {
+      this.backfillRetryAt = Date.now() + BACKFILL_RETRY_MS;
+      console.error('older orders not fetched:', e.message);
+    }
+  }
+
   start() {
     this.stop();
-    this.pollOnce();
-    this.timer = setInterval(() => this.pollOnce(), POLL_MS);
+    this.tick();
+    this.timer = setInterval(() => this.tick(), POLL_MS);
   }
 
   stop() {
+    this.gen++;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }

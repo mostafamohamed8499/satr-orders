@@ -538,6 +538,62 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(sync.orders.size, 1);
   });
 
+  await test('older orders come in once, without notifications, and never replace a copy already here', async () => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'satr-sync-'));
+    const DAY_MIN = 24 * 60;
+    const server = [mkOrder(30, 5, 5), mkOrder(31, 10 * DAY_MIN, 10), mkOrder(32, 40 * DAY_MIN, 40 * DAY_MIN), mkOrder(33, 170 * DAY_MIN, 170 * DAY_MIN)];
+    const queries = [];
+    let fail = false;
+    const client = {
+      ordersByQuery: async (q, opts) => {
+        queries.push([q, opts]);
+        if (q.startsWith('created_at:<=')) { if (fail) throw new Error('offline'); return server.map((o) => ({ ...o, stale: true })); }
+        return q.startsWith('created_at:>=') ? server.slice(0, 2) : [];
+      },
+      order: async () => null,
+    };
+    const notified = [];
+    const statuses = [];
+    const sync = new OrderSync(client, dir, () => 'x.myshopify.com');
+    sync.on('new-orders', (l) => notified.push(...l));
+    sync.on('status', (s) => statuses.push(s));
+    await sync.pollOnce();
+    assert.strictEqual(sync.orders.size, 2, 'a plain poll brings no older orders');
+    fail = true;
+    const err = console.error;
+    console.error = () => {};
+    try { await sync.tick(); await sync.tick(); } finally { console.error = err; }
+    assert.strictEqual(queries.filter(([q]) => q.startsWith('created_at:<=')).length, 1, 'a failure waits before trying again');
+    assert.strictEqual(sync.backfilled, false);
+    fail = false;
+    sync.backfillRetryAt = 0;
+    const before = sync.lastSync;
+    await sync.tick();
+    assert.strictEqual(sync.orders.size, 4);
+    assert.deepStrictEqual(notified, []);
+    assert.strictEqual(sync.lastSync, before, 'lastSync does not move');
+    assert.ok(!sync.orders.get('gid://shopify/Order/30').stale, 'an order already here is left alone');
+    assert.strictEqual(statuses[statuses.length - 1].count, 4);
+    assert.ok(queries[queries.length - 1][1].maxPages > 40, 'not cut at 2000 orders');
+    const n = queries.length;
+    const again = new OrderSync(client, dir, () => 'x.myshopify.com'); // next launch
+    await again.tick();
+    assert.deepStrictEqual([again.backfilled, again.orders.size, queries.length], [true, 4, n + 1], 'only the poll runs');
+    assert.deepStrictEqual(await again.backfill(), { added: 0, total: 4 }, 'the Settings button');
+    again.reset();
+    assert.strictEqual(again.backfilled, false, 'another store starts over');
+  });
+  await test('a backfill still running when the sync stops (store changed) is dropped', async () => {
+    let release;
+    const client = { ordersByQuery: () => new Promise((r) => { release = r; }), order: async () => null };
+    const sync = new OrderSync(client, fs.mkdtempSync(path.join(require('os').tmpdir(), 'satr-sync-')), () => 'x.myshopify.com');
+    const p = sync.backfill();
+    sync.reset();
+    release([mkOrder(40, 5, 5)]);
+    assert.deepStrictEqual(await p, { added: 0, total: 0 });
+    assert.strictEqual(sync.backfilled, false);
+  });
+
   console.log('\nShipped step');
   const { markShipped } = require('../src/main/shipping');
   const shipOrder = (n, tags, extra = {}) => ({ id: 'gid://shopify/Order/' + n, name: '#' + n, tags, items: [], total: 100, ...extra });

@@ -67,6 +67,7 @@
     setTimeout(() => window.upsertOrders(orders.filter((o) => ids.includes(o.id))), 0);
     return ok({ done, skipped, restockedPieces: payload.restock ? done.length : 0, restockErrors: [] });
   };
+  window.satr.backfillOrders = () => ok({ added: 59, total: orders.length });
   window.satr.markShippedMany = (ids) => {
     const list = orders.filter((o) => ids.includes(o.id));
     const done = list.filter((o) => !window.SatrOrders.shipBlockReason(o));
