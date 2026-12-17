@@ -105,10 +105,14 @@
   window.satr.acctStatus = () => ok(acctStatus);
   window.satr.onAcctStatus = noop;
   window.satr.onAcctRestoreProgress = noop;
-  for (const k of ['acctSaveConfig', 'acctSignIn', 'acctSignOut', 'acctReconnect', 'acctChooseBackupDir', 'acctRetryFailed', 'acctDismissFailed'])
+  for (const k of ['acctSaveConfig', 'acctSignIn', 'acctSignOut', 'acctReconnect', 'acctRetryFailed', 'acctDismissFailed'])
     window.satr[k] = () => ok(acctStatus);
   window.satr.acctBackupNow = () => ok({ file: '/Users/satr/Documents/Satr Backups/satr-backup-2026-12-04.json', status: acctStatus });
   window.satr.acctOpenBackupDir = () => ok(true);
+  // ?cloud=ok | full | none
+  const cloud = q.get('cloud') || 'full';
+  window.satr.acctBackupHint = () => ok({ current: acctStatus.backupDir, cloud: null, options: cloud === 'none' ? [] : [{ name: 'iCloud Drive', root: '/x', full: cloud === 'full' }] });
+  window.satr.acctChooseBackupDir = () => ok({ status: acctStatus, moved: { files: 8, conflicts: 0, from: acctStatus.backupDir } });
   window.satr.acctPickRestore = () => ok(null);
   // «الحسابات» (books service): demo numbers only
   const acc = [

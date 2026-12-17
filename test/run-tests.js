@@ -643,6 +643,65 @@ const rawOrder = (over = {}) => ({
     assert.strictEqual(O.staleBackup(null, '2026-12-17'), null);
   });
 
+  console.log('\nBackup folder');
+  const BF = require('../src/main/backupFolder');
+  const bfHome = () => fs.mkdtempSync(path.join(os.tmpdir(), 'satr-home-'));
+  const bfWrite = (p, s) => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, s); };
+  await test('the folder hint: cloud folders that exist, full iCloud last, and whether the backups are in one', async () => {
+    const home = bfHome();
+    const current = path.join(home, 'Documents/Satr Backups');
+    const hint = (left, cur = current) => BF.backupHint({ home, current: cur, platform: 'darwin', bytesLeft: async () => left });
+    assert.deepStrictEqual((await hint(0)).options, []);
+    const icloud = path.join(home, 'Library/Mobile Documents/com~apple~CloudDocs');
+    fs.mkdirSync(icloud, { recursive: true });
+    assert.deepStrictEqual((await hint(0)).options, [{ name: 'iCloud Drive', root: icloud, full: true }]);
+    assert.strictEqual((await hint(5e9)).options[0].full, false);
+    assert.strictEqual((await hint(null)).options[0].full, false, 'unknown is not full');
+    const g = path.join(home, 'Library/CloudStorage/GoogleDrive-a@b.c/My Drive');
+    fs.mkdirSync(g, { recursive: true });
+    assert.deepStrictEqual((await hint(0)).options.map((o) => o.name), ['Google Drive', 'iCloud Drive']);
+    assert.strictEqual((await hint(0)).cloud, null);
+    assert.strictEqual((await hint(0, path.join(icloud, 'Satr Backups'))).cloud.full, true);
+    const { options } = await hint(0);
+    assert.strictEqual(BF.folderFor(icloud, options), path.join(icloud, 'Satr Backups'), 'the top of the drive gets its own folder');
+    assert.strictEqual(BF.folderFor(path.join(icloud, 'Work'), options), path.join(icloud, 'Work'));
+  });
+  await test('iCloud space is read from brctl; any failure means unknown', async () => {
+    const run = (err, out) => (_c, _a, _o, cb) => cb(err, out);
+    assert.strictEqual(await BF.icloudBytesLeft(run(null, '0 bytes of quota remaining in personal account\n')), 0);
+    assert.strictEqual(await BF.icloudBytesLeft(run(null, '4096 bytes of quota remaining in personal account\n')), 4096);
+    assert.strictEqual(await BF.icloudBytesLeft(run(new Error('no'), '')), null);
+    assert.strictEqual(await BF.icloudBytesLeft(run(null, 'signed out')), null);
+  });
+  await test('moving the backups copies them and the receipts, keeps the old folder, and replaces nothing', () => {
+    const home = bfHome();
+    const from = path.join(home, 'old');
+    const to = path.join(home, 'cloud', 'Satr Backups');
+    bfWrite(path.join(from, 'satr-backup-2026-12-15.json'), 'A');
+    bfWrite(path.join(from, 'satr-backup-2026-12-16.json'), 'B');
+    bfWrite(path.join(from, 'satr-backup-2026-12-17.json'), 'C');
+    bfWrite(path.join(from, 'notes.txt'), 'mine');
+    bfWrite(path.join(from, 'attachments', 'app_1.pdf'), 'R1');
+    bfWrite(path.join(to, 'satr-backup-2026-12-16.json'), 'B');
+    bfWrite(path.join(to, 'satr-backup-2026-12-17.json'), 'other');
+    const r = BF.copyBackups(from, to);
+    assert.deepStrictEqual([r.copied, r.same, r.conflicts], [2, 1, ['satr-backup-2026-12-17.json']]);
+    assert.deepStrictEqual([...r.receipts], [[path.join(from, 'attachments', 'app_1.pdf'), path.join(to, 'attachments', 'app_1.pdf')]]);
+    assert.deepStrictEqual(fs.readdirSync(to).sort(), ['attachments', 'satr-backup-2026-12-15.json', 'satr-backup-2026-12-16.json', 'satr-backup-2026-12-17.json']);
+    assert.strictEqual(fs.readFileSync(path.join(to, 'satr-backup-2026-12-17.json'), 'utf8'), 'other', 'not replaced');
+    assert.strictEqual(fs.readFileSync(path.join(to, 'attachments', 'app_1.pdf'), 'utf8'), 'R1');
+    assert.deepStrictEqual(fs.readdirSync(from).sort(), ['attachments', 'notes.txt', 'satr-backup-2026-12-15.json', 'satr-backup-2026-12-16.json', 'satr-backup-2026-12-17.json']);
+    assert.deepStrictEqual([BF.copyBackups(from, to).copied, BF.copyBackups(from, from).copied], [0, 0], 'again, or the same folder: nothing to do');
+    assert.strictEqual(BF.copyBackups(path.join(home, 'missing'), to).copied, 0, 'no old folder yet');
+    assert.throws(() => BF.copyBackups(from, path.join(from, 'notes.txt')), 'a place that cannot hold a folder');
+  });
+  await test('the new folder is saved only after the copy worked', () => {
+    const main = fs.readFileSync(path.join(ROOT, 'main.js'), 'utf8');
+    const h = main.slice(main.indexOf("handle('acct:chooseBackupDir'"), main.indexOf("handle('acct:openBackupDir'"));
+    assert.ok(h.indexOf('copyBackups(from, to)') > 0 && h.indexOf('copyBackups(from, to)') < h.indexOf('settings.save({ backupDir'));
+    assert.ok(!/unlink|rmSync|rmdir/.test(h), 'nothing is deleted');
+  });
+
   console.log('\nShipped step');
   const { markShipped } = require('../src/main/shipping');
   const shipOrder = (n, tags, extra = {}) => ({ id: 'gid://shopify/Order/' + n, name: '#' + n, tags, items: [], total: 100, ...extra });

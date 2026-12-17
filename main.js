@@ -20,6 +20,7 @@ if (!app.requestSingleInstanceLock()) {
 const settings = require('./src/main/settings');
 const { ShopifyClient, cairoToday } = require('./src/main/shopify');
 const { OrderSync } = require('./src/main/sync');
+const { backupHint, folderFor, copyBackups } = require('./src/main/backupFolder');
 const { ensureLoginDefault } = require('./src/main/loginItem');
 const { markShipped } = require('./src/main/shipping');
 const { buildBlackHorseWorkbook } = require('./src/main/bhExport');
@@ -642,15 +643,32 @@ handle('acct:backupNow', async () => {
   const r = await acct().backupNow().catch((e) => { throw e.kind ? new Error(acctErrorMessage(e)) : e; });
   return { file: r && r.file, status: acct().status() };
 });
+const backupFolderHint = () => backupHint({ home: app.getPath('home'), current: acct().backupDir() });
+handle('acct:backupHint', backupFolderHint);
+/** Pick the folder, copy what's in the old one there (checked), then switch. The old folder stays as it was. */
 handle('acct:chooseBackupDir', async () => {
+  const from = acct().backupDir();
+  const hint = await backupFolderHint();
+  const best = hint.options.find((f) => !f.full);
   const r = await dialog.showOpenDialog(win, {
     title: t('اختار فولدر النسخ الاحتياطية'),
-    defaultPath: acct().backupDir(),
+    ...(best && !hint.cloud ? { message: t('الأحسن تختار {name}: لو الجهاز اتعطل، النسخ تفضل موجودة', { name: best.name }) } : {}),
+    defaultPath: best && !hint.cloud ? best.root : from,
     properties: ['openDirectory', 'createDirectory'],
   });
-  if (r.canceled || !r.filePaths[0]) return acct().status();
-  settings.save({ backupDir: r.filePaths[0] });
-  return acct().status();
+  if (r.canceled || !r.filePaths[0]) return { status: acct().status(), moved: null };
+  const to = folderFor(r.filePaths[0], hint.options);
+  if (path.resolve(to) === path.resolve(from)) return { status: acct().status(), moved: null };
+  let res;
+  try {
+    res = copyBackups(from, to);
+  } catch (e) {
+    throw new Error(t('مقدرتش أنسخ الملفات للفولدر الجديد، فالنسخ لسه في مكانها القديم: {error}', { error: e.message }));
+  }
+  settings.save({ backupDir: to });
+  // The receipts' links follow their copies.
+  for (const [key, f] of Object.entries(booksSvc().attachments())) if (res.receipts.has(f)) booksSvc().setAttachment(key, res.receipts.get(f));
+  return { status: acct().status(), moved: { files: res.copied + res.same, conflicts: res.conflicts.length, from } };
 });
 handle('acct:openBackupDir', async () => {
   const dir = acct().backupDir();

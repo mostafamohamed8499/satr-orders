@@ -138,6 +138,7 @@ function save(partial, { internal = false } = {}) {
       next[k] = m;
       continue;
     }
+    if (k === 'backupDir') { next[k] = String(v || ''); continue; } // a path: kept exactly as picked
     if (k === 'brandColor') { if (/^#[0-9a-f]{6}$/i.test(String(v))) next.brandColor = String(v).toLowerCase(); continue; }
     next[k] = typeof DEFAULTS[k] === 'number' ? Number(toLatinDigits(v)) || 0 : typeof DEFAULTS[k] === 'boolean' ? !!v : toLatinDigits(String(v).trim());
   }

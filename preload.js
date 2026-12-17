@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('satr', {
   acctSignOut: call('acct:signOut'),
   acctReconnect: call('acct:reconnect'),
   acctBackupNow: call('acct:backupNow'),
+  acctBackupHint: call('acct:backupHint'),
   acctChooseBackupDir: call('acct:chooseBackupDir'),
   acctOpenBackupDir: call('acct:openBackupDir'),
   acctPickRestore: call('acct:pickRestore'),

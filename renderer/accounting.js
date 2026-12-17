@@ -101,6 +101,35 @@ async function acctBackupNow(btn) {
   });
 }
 
+/** Where the backups should live: in a cloud folder that still has space. */
+async function loadBackupHint() {
+  const h = await api('acctBackupHint').catch(() => null);
+  let text = '';
+  if (h) {
+    const best = h.options.find((f) => !f.full);
+    const full = h.options.find((f) => f.full);
+    if (h.cloud && h.cloud.full) text = t('النسخ في {name} بس هو مليان، فمش هتترفع. فضّي مساحة فيه أو اختار فولدر تاني.', { name: h.cloud.name });
+    else if (h.cloud) text = '';
+    else if (best) text = t('النسخ على الجهاز ده بس. الأحسن تنقلها لـ {name} عشان تفضل موجودة لو الجهاز اتعطل: دوس «تغيير الفولدر» واختاره.', { name: best.name });
+    else if (full) text = t('النسخ على الجهاز ده بس. {name} موجود بس مليان، فمش هيرفعها. فضّي مساحة فيه، أو سطّب Google Drive واختار فولدر جواه.', { name: full.name });
+    else text = t('النسخ على الجهاز ده بس. سطّب Google Drive أو شغّل iCloud Drive واختار فولدر جواه.');
+  }
+  $('#acctBackupHint').textContent = text;
+  $('#acctBackupHint').classList.toggle('hidden', !text);
+}
+
+async function acctChooseDir(btn) {
+  await busy(btn, async () => {
+    const r = await api('acctChooseBackupDir');
+    renderAcct(r.status);
+    loadBackupHint();
+    if (!r.moved) return;
+    let msg = t('النسخ بقت في الفولدر الجديد ✓ اتنقل {n} ملف. الفولدر القديم زي ما هو، ماتمسحش منه حاجة.', { n: r.moved.files });
+    if (r.moved.conflicts) msg += '\n' + t('{n} ملف موجودين هناك بنفس الاسم ومحتوى مختلف، فماتنقلوش.', { n: r.moved.conflicts });
+    toast(msg, r.moved.conflicts ? '' : 'ok');
+  });
+}
+
 async function acctRestore(btn) {
   await busy(btn, async () => {
     const p = await api('acctPickRestore');
@@ -133,7 +162,7 @@ function initAccounting() {
   $('#acctSignOut').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctSignOut')));
   $('#acctBackupNow').onclick = (e) => acctBackupNow(e.target);
   $('#bkBackupNow').onclick = (e) => acctBackupNow(e.target);
-  $('#acctBackupDirBtn').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctChooseBackupDir')));
+  $('#acctBackupDirBtn').onclick = (e) => acctChooseDir(e.target);
   $('#acctOpenDir').onclick = (e) => busy(e.target, () => api('acctOpenBackupDir'));
   $('#acctRestore').onclick = (e) => acctRestore(e.target);
   $('#acctBannerRetry').onclick = (e) => busy(e.target, async () => renderAcct(await api('acctReconnect')));

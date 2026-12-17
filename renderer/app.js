@@ -810,6 +810,7 @@ function fillSettings() {
   fillAppearance();
   renderRates();
   loadLoginItem();
+  loadBackupHint();
   toggleAuthFields();
 }
 
