@@ -13,7 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const REPO = '/Users/mac/Desktop/satr-orders';
+const REPO = path.join(__dirname, '..');
 const { money, ZERO } = require(`${REPO}/src/accounting/money`);
 const E = require(`${REPO}/src/accounting/entry`);
 const R = require(`${REPO}/src/accounting/rules`);
